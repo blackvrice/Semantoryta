@@ -1,0 +1,10 @@
+# 벤치마크 — 측정값만 보고한다 (docs/BENCHMARKS.md 에 실측 결과와 환경을 적는다).
+add_executable(semantoryta_bench bench_main.cpp)
+target_link_libraries(semantoryta_bench PRIVATE Semantoryta::Semantoryta semantoryta_warnings)
+if(TARGET semantoryta_worker)
+    target_compile_definitions(semantoryta_bench PRIVATE SEMANTORYTA_BENCH_WORKER="$<TARGET_FILE:semantoryta_worker>")
+    add_dependencies(semantoryta_bench semantoryta_worker)
+endif()
+if(WIN32)
+    target_link_libraries(semantoryta_bench PRIVATE psapi)
+endif()

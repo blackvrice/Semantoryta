@@ -1,0 +1,32 @@
+# Semantoryta 시험 — doctest 단위 · 통합 시험 + 순수 C 로 된 C ABI 시험
+set(_unit_sources main.cpp unit/test_core.cpp unit/test_tooling.cpp unit/test_isolation.cpp)
+if(SEMANTORYTA_BACKEND_LUA)
+    list(APPEND _unit_sources unit/test_lua_runtime.cpp)
+endif()
+if(SEMANTORYTA_BACKEND_SANDBOXSCRIPT)
+    list(APPEND _unit_sources unit/test_sandboxscript.cpp)
+endif()
+if(SEMANTORYTA_BACKEND_NOVA)
+    list(APPEND _unit_sources unit/test_nova.cpp)
+endif()
+add_executable(semantoryta_tests ${_unit_sources})
+target_include_directories(semantoryta_tests PRIVATE third_party)
+target_link_libraries(semantoryta_tests PRIVATE SemantorytaAll SemantorytaIsolation semantoryta_warnings Axiontela::Utility)
+target_compile_definitions(semantoryta_tests PRIVATE
+    SEMANTORYTA_TEST_WORKER="$<TARGET_FILE:semantoryta_worker>")
+if(TARGET semantoryta_worker)
+    add_dependencies(semantoryta_tests semantoryta_worker)
+endif()
+add_test(NAME semantoryta_tests COMMAND semantoryta_tests)
+
+# C ABI — C11 컴파일러로 (C++ 가 새지 않는지)
+add_executable(semantoryta_c_abi_test c_abi/test_c_abi.c)
+set_target_properties(semantoryta_c_abi_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+target_link_libraries(semantoryta_c_abi_test PRIVATE SemantorytaFFI)
+target_include_directories(semantoryta_c_abi_test PRIVATE "${PROJECT_SOURCE_DIR}/include")
+add_test(NAME semantoryta_c_abi COMMAND semantoryta_c_abi_test)
+if(WIN32)
+    # semantoryta_c.dll 을 시험 옆으로
+    add_custom_command(TARGET semantoryta_c_abi_test POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:SemantorytaFFI> $<TARGET_FILE_DIR:semantoryta_c_abi_test>)
+endif()

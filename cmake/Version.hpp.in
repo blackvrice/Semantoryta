@@ -1,0 +1,11 @@
+#pragma once
+// 생성 파일 (cmake/Version.hpp.in) — 고치지 않는다.
+#define SEMANTORYTA_VERSION_MAJOR @PROJECT_VERSION_MAJOR@
+#define SEMANTORYTA_VERSION_MINOR @PROJECT_VERSION_MINOR@
+#define SEMANTORYTA_VERSION_PATCH @PROJECT_VERSION_PATCH@
+#define SEMANTORYTA_VERSION_STRING "@PROJECT_VERSION@"
+#define SEMANTORYTA_GIT_COMMIT "@SEMANTORYTA_GIT_COMMIT@"
+// C ABI 버전 — 호환되지 않는 C ABI 변경마다 올린다 (0.x 동안에도 따로 센다)
+#define SEMANTORYTA_ABI_VERSION 1
+// 백엔드 플러그인 C ABI 버전 (include/semantoryta/plugin/semantoryta_plugin.h)
+#define SEMANTORYTA_PLUGIN_ABI_VERSION 1

@@ -1,0 +1,133 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.preset }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2022,     preset: windows-msvc,     package: true }
+          - { os: ubuntu-24.04,     preset: linux-gcc,        package: true,  cxx: g++-14 }
+          - { os: ubuntu-24.04,     preset: linux-clang,      package: false, cxx: clang++-19 }
+          - { os: ubuntu-24.04-arm, preset: linux-gcc,        package: false, cxx: g++-14 }
+          - { os: macos-15,         preset: macos-appleclang, package: true }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - name: Install toolchain (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -o Acquire::Retries=3 && sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 ninja-build g++-14 clang-19
+      - name: Install Ninja (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ninja
+      - name: Configure
+        shell: bash
+        run: |
+          extra=""
+          if [ -n "${{ matrix.cxx }}" ]; then extra="-DCMAKE_CXX_COMPILER=${{ matrix.cxx }}"; fi
+          # Axiontela 0.1.0 패키지는 linux-x64 · macos-arm64 · windows-x64 만 있다 — 그 밖 (ARM64 Linux) 은 SOURCE 모드
+          if [ "${{ matrix.os }}" = "ubuntu-24.04-arm" ]; then
+            git clone --depth 1 --branch v0.1.0 https://github.com/blackvrice/Axiontela.git ../Axiontela
+            extra="$extra -DSEMANTORYTA_AXIONTELA_MODE=SOURCE"
+          fi
+          cmake --preset ${{ matrix.preset }} -DSEMANTORYTA_GIT_COMMIT=${{ github.sha }} -DSEMANTORYTA_BACKEND_NOVA=ON $extra
+      - name: Build Debug
+        run: cmake --build --preset ${{ matrix.preset }}-debug
+      - name: Test Debug
+        run: ctest --preset ${{ matrix.preset }}-debug
+      - name: Build Release
+        run: cmake --build build/${{ matrix.preset }} --config Release
+      - name: Test Release
+        run: ctest --test-dir build/${{ matrix.preset }} -C Release --output-on-failure
+      - name: Benchmarks (quick, informational)
+        shell: bash
+        run: |
+          b=$(find build/${{ matrix.preset }} -name 'semantoryta_bench*' -type f -path '*Release*' | head -1)
+          [ -n "$b" ] && "$b" --quick || true
+      - name: Package
+        if: matrix.package
+        run: cmake -DPRESET=${{ matrix.preset }} -P tools/package.cmake
+      - name: Consumer test (installed package only)
+        if: matrix.package
+        shell: bash
+        run: |
+          pkg=$(ls -d out/packages/stage/Semantoryta-*/ | grep -v symbols | head -1)
+          cmake -S tests/consumer -B build/consumer -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/$pkg"
+          cmake --build build/consumer
+          cp "$pkg"/bin/*semantoryta_c* build/consumer/ 2>/dev/null || true
+          cp "$pkg"/lib/libsemantoryta_c* build/consumer/ 2>/dev/null || true
+          (cd build/consumer && ./consumer && LD_LIBRARY_PATH=. DYLD_LIBRARY_PATH=. ./consumer_c)
+      - uses: actions/upload-artifact@v4
+        if: matrix.package
+        with:
+          name: package-${{ matrix.preset }}
+          path: |
+            out/packages/*.zip
+            out/packages/*.tar.gz
+            out/packages/*.sha256
+
+  sanitizers:
+    name: ${{ matrix.preset }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, preset: linux-clang-asan }
+          - { os: ubuntu-24.04, preset: linux-clang-tsan }
+          - { os: windows-2022, preset: windows-msvc-asan }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - name: Install toolchain (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -o Acquire::Retries=3 && sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 ninja-build clang-19 libclang-rt-19-dev g++-14
+      - name: Axiontela source (sanitizer presets build it from source)
+        if: runner.os == 'Linux'
+        run: git clone --depth 1 --branch v0.1.0 https://github.com/blackvrice/Axiontela.git ../Axiontela
+      - name: Configure
+        shell: bash
+        run: |
+          extra=""
+          if [ "${{ runner.os }}" = "Linux" ]; then extra="-DCMAKE_CXX_COMPILER=clang++-19 -DCMAKE_C_COMPILER=clang-19"; fi
+          cmake --preset ${{ matrix.preset }} $extra
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}-debug
+      - name: Test
+        run: ctest --preset ${{ matrix.preset }}-debug
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, sanitizers]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish GitHub Release (draft)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" dist/* --repo "${GITHUB_REPOSITORY}" --title "Semantoryta ${GITHUB_REF_NAME}" --notes "See CHANGELOG.md" --draft

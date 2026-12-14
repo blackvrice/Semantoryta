@@ -1,0 +1,35 @@
+@PACKAGE_INIT@
+
+# Semantoryta 패키지 설정.
+#   find_package(Semantoryta 0.1 CONFIG REQUIRED)
+#   find_package(Semantoryta 0.1 CONFIG REQUIRED COMPONENTS Lua SandboxScript)   # 백엔드가 들어 있는지 확인
+#   target_link_libraries(app PRIVATE Semantoryta::Semantoryta)                  # 또는 Semantoryta::Runtime · ::BackendLua …
+#
+# Axiontela 는 정적 라이브러리의 링크 의존성이다. 소비자 프로젝트가 먼저 Axiontela::* 를 만들어 두었으면 (axiontela_dependency)
+# 그것을 쓰고, 아니면 find_package(Axiontela) — 설치 트리의 AxiontelaDependency.cmake · axiontela.lock.json 으로 직접 받을 수도 있다.
+
+include(CMakeFindDependencyMacro)
+find_dependency(Threads)
+if(NOT TARGET Axiontela::Base)
+    find_dependency(Axiontela 0.1)
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/SemantorytaTargets.cmake")
+
+set(Semantoryta_BACKENDS "@SEMANTORYTA_INSTALLED_BACKENDS@")
+set(Semantoryta_GIT_COMMIT "@SEMANTORYTA_GIT_COMMIT@")
+set(Semantoryta_C_ABI_VERSION 1)
+set(Semantoryta_PLUGIN_ABI_VERSION 1)
+
+foreach(_sm_component IN LISTS Semantoryta_FIND_COMPONENTS)
+    if(_sm_component IN_LIST Semantoryta_BACKENDS OR _sm_component MATCHES "^(Core|Runtime|Isolation|FFI)$")
+        set(Semantoryta_${_sm_component}_FOUND TRUE)
+    else()
+        set(Semantoryta_${_sm_component}_FOUND FALSE)
+        if(Semantoryta_FIND_REQUIRED_${_sm_component})
+            set(Semantoryta_NOT_FOUND_MESSAGE "Semantoryta component '${_sm_component}' is not in this package (backends: ${Semantoryta_BACKENDS})")
+        endif()
+    endif()
+endforeach()
+
+check_required_components(Semantoryta)

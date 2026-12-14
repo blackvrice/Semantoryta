@@ -1,0 +1,35 @@
+# 예제 — 모두 헤드리스로 실행되고, ctest 가 실행해 종료 코드 0 을 확인한다 (예제가 깨지면 시험이 실패한다).
+# 켜진 백엔드에 필요한 예제만 만든다 — 없는 백엔드의 예제를 "성공"으로 두지 않는다.
+function(semantoryta_example name)
+    cmake_parse_arguments(E "" "" "SOURCES;LIBS" ${ARGN})
+    add_executable(example_${name} ${E_SOURCES})
+    target_link_libraries(example_${name} PRIVATE Semantoryta::Semantoryta semantoryta_warnings ${E_LIBS})
+    if(SEMANTORYTA_BUILD_TESTS)
+        add_test(NAME example_${name} COMMAND example_${name})
+    endif()
+endfunction()
+
+if(SEMANTORYTA_BACKEND_LUA)
+    semantoryta_example(basic_lua SOURCES basic_lua.cpp)
+    semantoryta_example(native_binding SOURCES native_binding.cpp)
+    semantoryta_example(lifecycle_scheduler SOURCES lifecycle_scheduler.cpp)
+    semantoryta_example(security_limits SOURCES security_limits.cpp)
+    semantoryta_example(hot_reload SOURCES hot_reload.cpp)
+    semantoryta_example(isolated_worker SOURCES isolated_worker.cpp)
+    target_compile_definitions(example_isolated_worker PRIVATE
+        SEMANTORYTA_EXAMPLE_WORKER="$<TARGET_FILE:semantoryta_worker>")
+    add_dependencies(example_isolated_worker semantoryta_worker)
+
+    add_executable(example_c_abi c_abi.c)
+    target_link_libraries(example_c_abi PRIVATE SemantorytaFFI)
+    if(WIN32)
+        add_custom_command(TARGET example_c_abi POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:SemantorytaFFI> $<TARGET_FILE_DIR:example_c_abi>)
+    endif()
+    if(SEMANTORYTA_BUILD_TESTS)
+        add_test(NAME example_c_abi COMMAND example_c_abi)
+    endif()
+endif()
+if(SEMANTORYTA_BACKEND_LUA AND SEMANTORYTA_BACKEND_SANDBOXSCRIPT)
+    semantoryta_example(multi_language SOURCES multi_language.cpp)
+endif()

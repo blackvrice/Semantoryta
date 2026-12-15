@@ -11,10 +11,10 @@
 | garbage-collection | 예 | 아니오 (호출마다 아레나) | 아니오 |
 | coroutine | 예 | 아니오 | 아니오 |
 | async | 아니오 | 아니오 | 아니오 |
-| debugging | 예 (중단점 · 단계 · 지역 · evaluate 시험함; 조건 · 함수 · 예외 중단점은 구현만) | 아니오 (Sandbox 에 `vm/Debug` 가 있으나 아직 연결 안 함) | 아니오 |
+| debugging | 예 (중단점 · 단계 · 지역 · evaluate 시험함; 조건 · 함수 · 예외 중단점은 구현만) | 예 (줄 · 조건 중단점 · 단계 · 지역 · 감시 식 · Stop 시험함; 함수 · 예외 중단점 없음, evaluate 는 경로 식만) | 아니오 |
 | instruction-limit | 예 | 예 (연료) | 아니오 |
 | memory-limit | 예 | 예 | 아니오 |
-| execution-interrupt | 예 | 아니오 | 예 (자식 프로세스 종료) |
+| execution-interrupt | 예 | 예 (1024 명령 안에; 벽시계 한도 `wallTimeMs` 도) | 예 (자식 프로세스 종료) |
 | stack-depth-limit | 예 | 예 | 아니오 |
 | state-serialization | 아니오 (인스턴스 `onSave`/`onRestore` 로 값 상태만) | 아니오 | 아니오 |
 | deterministic | 예 (고정 씨앗, 시간 함수 제거) | 예 | 아니오 |

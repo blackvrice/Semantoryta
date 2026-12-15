@@ -9,24 +9,27 @@
 #include <unordered_map>
 
 #include <semantoryta/binding/Binding.hpp>
+#include <semantoryta/debugger/Debugger.hpp>
 
-#include "script/api/Callbacks.hpp"
-#include "script/api/HostApi.hpp"
-#include "script/api/SystemEvents.hpp"
-#include "script/lang/Checker.hpp"
-#include "script/lang/Codegen.hpp"
-#include "script/vm/Bytecode.hpp"
-#include "script/vm/Interpreter.hpp"
-#include "script/vm/Verifier.hpp"
+#include "semantoryta/sbs/api/ApiProfile.hpp"
+#include "semantoryta/sbs/api/Callbacks.hpp"
+#include "semantoryta/sbs/api/HostApi.hpp"
+#include "semantoryta/sbs/api/SystemEvents.hpp"
+#include "semantoryta/sbs/lang/Checker.hpp"
+#include "semantoryta/sbs/lang/Codegen.hpp"
+#include "semantoryta/sbs/vm/Bytecode.hpp"
+#include "semantoryta/sbs/vm/Interpreter.hpp"
+#include "semantoryta/sbs/vm/Debug.hpp"
+#include "semantoryta/sbs/vm/Verifier.hpp"
 
 namespace semantoryta::backends::sandboxscript {
 
 namespace {
 
-namespace sbs = ::sbx::script;
-namespace bc = ::sbx::script::bc;
-namespace vm = ::sbx::script::vm;
-namespace api = ::sbx::script::api;
+namespace sbs = ::semantoryta::sbs;
+namespace bc = ::semantoryta::sbs::bc;
+namespace vm = ::semantoryta::sbs::vm;
+namespace api = ::semantoryta::sbs::api;
 
 constexpr std::string_view kName = "sandboxscript";
 constexpr u32 kMaxImportFiles = 256;
@@ -59,6 +62,8 @@ ErrorCode trapCode(vm::Trap t) {
         return ErrorCode::NativeBindingError;
     case vm::Trap::BadCall:
         return ErrorCode::InvalidArgument;
+    case vm::Trap::Interrupted:
+        return ErrorCode::Interrupted;
     default:
         return ErrorCode::RuntimeError;
     }
@@ -292,7 +297,74 @@ struct Script {
     std::unique_ptr<bc::Module> module;
     std::unique_ptr<HostAdapter> host;
     std::unique_ptr<vm::Interpreter> vmi;
+    // 디버거 (attachDebugger 뒤 첫 호출에 만든다) — 모듈에 BRK 를 놓는다
+    std::unique_ptr<vm::Debugger> dbg;
+    std::vector<std::pair<std::string, u32>> placed; // 놓은 줄 중단점 (세션과 비교해 바뀌면 다시 놓는다)
 };
+
+// 멈춘 동안 SDK 디버거에 보여 주는 VM 상태 — level 0 = 맨 안쪽 프레임
+class SbsInspector final : public IDebugInspector {
+public:
+    explicit SbsInspector(const vm::Interpreter& vmi) : m_vm(vmi) {}
+
+    [[nodiscard]] std::vector<DebugFrame> callStack() const override {
+        std::vector<DebugFrame> out;
+        const bc::Module& M = m_vm.module();
+        const usize n = m_vm.frameCount();
+        for (usize level = 0; level < n; ++level) {
+            const vm::FrameInfo fi = m_vm.frameAt(n - 1 - level);
+            DebugFrame f;
+            f.level = static_cast<u32>(level);
+            if (fi.function < M.functions.size()) {
+                const bc::Function& fn = M.functions[fi.function];
+                f.function = std::string(bc::functionShortName(fn.name));
+                f.location.file = std::string(bc::functionFile(fn.name));
+                if (const bc::LineEntry* le = bc::findLine(fn, fi.pc)) {
+                    f.location.line = le->line;
+                    f.location.column = le->column;
+                }
+            }
+            out.push_back(std::move(f));
+        }
+        return out;
+    }
+    [[nodiscard]] std::vector<DebugVariable> locals(u32 level) const override {
+        std::vector<DebugVariable> out;
+        const usize n = m_vm.frameCount();
+        if (level >= n) {
+            return out;
+        }
+        for (const vm::DebugVariable& v : vm::frameLocals(m_vm, n - 1 - level)) {
+            out.push_back(DebugVariable{v.name, Value(v.value), v.type});
+        }
+        return out;
+    }
+    [[nodiscard]] std::vector<DebugVariable> upvalues(u32) const override { return {}; } // 클로저 캡처는 지역으로 보인다
+    [[nodiscard]] Result<Value> global(std::string_view) const override {
+        return std::unexpected(err(ErrorCode::Unsupported, "SandboxScript has no mutable globals"));
+    }
+    // 감시 식 — 지역 이름 뒤에 .필드 · [정수] · .length (vm::evaluateWatch). 값은 사람이 읽는 글로 돌려준다
+    Result<Value> evaluate(u32 level, std::string_view expression) override {
+        const usize n = m_vm.frameCount();
+        if (level >= n) {
+            return std::unexpected(err(ErrorCode::InvalidArgument, "no such frame"));
+        }
+        const vm::WatchResult w = vm::evaluateWatch(m_vm, n - 1 - level, expression);
+        if (!w.ok) {
+            return std::unexpected(err(ErrorCode::InvalidArgument, w.var.value));
+        }
+        return Value(w.var.value);
+    }
+    [[nodiscard]] std::string_view errorMessage() const override { return {}; }
+
+private:
+    const vm::Interpreter& m_vm;
+};
+
+// 조건 결과 (감시 식의 글) 가 참인가
+bool truthyWatch(const std::string& v) {
+    return !(v.empty() || v == "false" || v == "0" || v == "null" || v == "\"\"" || v == "NaN");
+}
 
 struct Instance {
     ScriptId script = 0;
@@ -468,7 +540,24 @@ public:
 
     void destroyInstance(InstanceHandle instance) override { m_instances.erase(instance); }
 
-    void interrupt() noexcept override {} // 지원하지 않는다 (연료가 종료를 보장 — capability 에 없다)
+    // 실행 중인 호출을 kInterruptCheckInterval 명령 안에 Interrupted 로 끝낸다 (어느 스레드에서나)
+    void interrupt() noexcept override {
+        if (vm::Interpreter* v = m_active.load(std::memory_order_acquire)) {
+            v->requestInterrupt();
+        }
+    }
+
+    Result<> attachDebugger(DebugSession* session) override {
+        m_debug = session;
+        if (session == nullptr) {
+            for (auto& [id, s] : m_scripts) {
+                s->vmi->attachDebugger(nullptr, nullptr);
+                s->dbg.reset(); // 놓은 BRK 를 원래 명령으로 되돌린다
+                s->placed.clear();
+            }
+        }
+        return {};
+    }
 
     [[nodiscard]] MemoryStats memoryStats() const override {
         MemoryStats m;
@@ -626,19 +715,28 @@ private:
                                        std::format("{} takes {} argument(s), got {}", f.name, next, args.size())));
         }
         ++m_stats.calls;
+        if (m_debug != nullptr) {
+            prepareDebugger(s);
+        }
         s.host->inCallback = true;
         s.vmi->setLimits(limits());
+        s.vmi->setWallClockLimitMs(m_host.policy().limits.wallTimeMs);
+        vm::Interpreter* const previous = m_active.exchange(s.vmi.get(), std::memory_order_acq_rel);
         const vm::CallResult r = hasStruct ? s.vmi->call(fn, slots, structFields, texts) : s.vmi->call(fn, slots);
+        m_active.store(previous, std::memory_order_release);
         s.host->inCallback = false;
         m_stats.lastInstructions = r.fuelUsed;
         m_stats.instructions += r.fuelUsed;
         m_peakHeap = std::max<u64>(m_peakHeap, s.vmi->heapBytes());
         if (!r.ok()) {
             ++m_stats.errors;
-            if (r.trap == vm::Trap::OutOfFuel || r.trap == vm::Trap::OutOfMemory || r.trap == vm::Trap::StackOverflow) {
+            const bool timedOut = r.trap == vm::Trap::Interrupted && r.message.starts_with("wall-clock");
+            if (r.trap == vm::Trap::OutOfFuel || r.trap == vm::Trap::OutOfMemory || r.trap == vm::Trap::StackOverflow ||
+                timedOut) {
                 ++m_stats.limitViolations;
             }
-            Error e = err(trapCode(r.trap), std::format("{}: {}", vm::trapName(r.trap), r.message));
+            Error e = err(timedOut ? ErrorCode::ExecutionTimeout : trapCode(r.trap),
+                          std::format("{}: {}", vm::trapName(r.trap), r.message));
             for (const vm::TrapFrame& tf : r.stack) {
                 StackFrame sf;
                 if (tf.function < M.functions.size()) {
@@ -665,7 +763,101 @@ private:
         return Reader(M, *s.vmi).read(f.result, r.value);
     }
 
+    // 세션의 줄 중단점을 이 스크립트의 BRK 로 맞추고, 멈춤 요청 · 단계 모드면 첫 줄에서 멈추게 한다
+    void prepareDebugger(Script& s) {
+        if (!s.dbg) {
+            s.dbg = std::make_unique<vm::Debugger>(*s.module);
+            vm::Debugger* d = s.dbg.get();
+            d->setStopHandler([this, d](const vm::DebugStop& st) { return onDebugStop(*d, st); });
+            s.vmi->attachDebugger(s.dbg.get(), &s.dbg->patches());
+        }
+        std::vector<std::pair<std::string, u32>> want;
+        for (const Breakpoint& bp : m_debug->breakpoints()) {
+            if (bp.enabled && bp.line != 0 && !bp.file.empty()) {
+                want.emplace_back(bp.file, bp.line);
+            }
+        }
+        std::sort(want.begin(), want.end());
+        if (want != s.placed) {
+            s.dbg->clearBreakpoints();
+            for (const auto& [file, line] : want) {
+                if (s.dbg->setBreakpoint(file, line) == 0) {
+                    // 세션은 짧은 경로 ("p.ts") 를 줄 수 있다 — 모듈의 파일 중 그 이름으로 끝나는 것
+                    for (const sbs::SourceFile& f : s.files) {
+                        if (f.path.size() > file.size() && f.path.ends_with(file) &&
+                            f.path[f.path.size() - file.size() - 1] == '/') {
+                            (void)s.dbg->setBreakpoint(f.path, line);
+                        }
+                    }
+                }
+            }
+            s.placed = std::move(want);
+        }
+        if (m_debug->stepping()) {
+            s.dbg->armStep(vm::StepAction::Into);
+        }
+    }
+
+    vm::StepAction onDebugStop(vm::Debugger& dbg, const vm::DebugStop& st) {
+        (void)dbg;
+        if (m_debug == nullptr || st.vm == nullptr) {
+            return vm::StepAction::Continue;
+        }
+        SbsInspector inspector(*st.vm);
+        std::optional<Breakpoint> hit;
+        StopReason reason = StopReason::Step;
+        if (st.reason == vm::StopReason::Breakpoint) {
+            for (const Breakpoint& bp : m_debug->breakpoints()) {
+                if (bp.enabled && bp.line == st.line &&
+                    (bp.file == st.file || (st.file.ends_with(bp.file) && st.file.size() > bp.file.size() &&
+                                            st.file[st.file.size() - bp.file.size() - 1] == '/'))) {
+                    hit = bp;
+                    break;
+                }
+            }
+            if (!hit) {
+                return vm::StepAction::Continue; // 지운 중단점의 남은 BRK — 다음 호출에서 다시 맞춘다
+            }
+            if (!hit->condition.empty()) {
+                auto c = inspector.evaluate(0, hit->condition);
+                if (!c || !truthyWatch(std::string(c->toStringView().value_or("")))) {
+                    return vm::StepAction::Continue;
+                }
+            }
+            if (!m_debug->registerHit(hit->id)) {
+                return vm::StepAction::Continue;
+            }
+            if (!hit->logMessage.empty()) {
+                if (IDebugListener* l = m_debug->listener()) {
+                    l->onLog(*hit, hit->logMessage);
+                }
+                return vm::StepAction::Continue;
+            }
+            reason = StopReason::Breakpoint;
+        }
+        StepAction action = StepAction::Continue;
+        if (IDebugListener* l = m_debug->listener()) {
+            action = l->onStop(reason, hit ? &*hit : nullptr, inspector);
+        }
+        m_debug->applyAction(action, static_cast<u32>(st.depth));
+        switch (action) {
+        case StepAction::StepInto:
+            return vm::StepAction::Into;
+        case StepAction::StepOver:
+            return vm::StepAction::Over;
+        case StepAction::StepOut:
+            return vm::StepAction::Out;
+        case StepAction::Stop:
+            st.vm->abortFromHook(); // 다음 명령에서 Interrupted 로 끝난다
+            return vm::StepAction::Continue;
+        default:
+            return vm::StepAction::Continue;
+        }
+    }
+
     friend class HostAdapter;
+    std::atomic<vm::Interpreter*> m_active{nullptr};
+    DebugSession* m_debug = nullptr;
     IHostBridge& m_host;
     std::map<ScriptId, std::unique_ptr<Script>> m_scripts;
     std::unordered_map<u64, std::pair<ScriptId, u32>> m_functions;
@@ -851,14 +1043,15 @@ public:
     SbsBackend() {
         m_info.name = std::string(kName);
         m_info.language = "SandboxScript (restricted TypeScript)";
-        m_info.version = std::format("host API v{}", api::kHostApiVersion);
+        m_info.version = std::format("host API v{}, profile '{}'", api::kHostApiVersion, api::apiProfile().name);
         m_info.extensions = {".ts"};
-        m_info.license = "Sandbox project (blackvrice) — vendored, see backends/sandbox_ts/vendor/README.md";
+        m_info.license = "Sandbox project (blackvrice) — see backends/sandbox_ts/PROVENANCE.md";
         m_info.description = "Sandbox script compiler, verifier and interpreter (fuel-metered, arena per call)";
         for (Capability c : {Capability::Interpreter, Capability::Bytecode, Capability::InstructionLimit,
                              Capability::MemoryLimit, Capability::StackDepthLimit, Capability::Deterministic,
                              Capability::NativeBinding, Capability::ModuleImport, Capability::HotReload,
-                             Capability::SourceCompile, Capability::Instances}) {
+                             Capability::SourceCompile, Capability::Instances, Capability::ExecutionInterrupt,
+                             Capability::Debugging}) {
             m_caps.set(c, true);
         }
     }
@@ -875,7 +1068,10 @@ private:
 
 } // namespace
 
-std::unique_ptr<IScriptBackend> createBackend() {
+std::unique_ptr<IScriptBackend> createBackend(const sbs::api::ApiProfile* profile) {
+    if (profile != nullptr && !api::setApiProfile(*profile)) {
+        return nullptr;
+    }
     return std::make_unique<SbsBackend>();
 }
 

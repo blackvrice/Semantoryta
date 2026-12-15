@@ -10,8 +10,9 @@
 
 include(CMakeFindDependencyMacro)
 find_dependency(Threads)
+set(Semantoryta_AXIONTELA_VERSION "@SEMANTORYTA_AXIONTELA_VERSION@")
 if(NOT TARGET Axiontela::Base)
-    find_dependency(Axiontela 0.1)
+    find_dependency(Axiontela ${Semantoryta_AXIONTELA_VERSION} EXACT)
 endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/SemantorytaTargets.cmake")

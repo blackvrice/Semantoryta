@@ -34,6 +34,13 @@ install(EXPORT SemantorytaTargets
     COMPONENT Development)
 
 set(SEMANTORYTA_INSTALLED_BACKENDS ${SEMANTORYTA_BACKENDS})
+# 이 패키지가 빌드된 Axiontela 버전 — SemantorytaDependency.cmake 가 소비자 잠금 파일의 sdks.Axiontela 와 맞춘다
+if(Axiontela_VERSION)
+    set(SEMANTORYTA_AXIONTELA_VERSION "${Axiontela_VERSION}")
+else()
+    file(READ "${PROJECT_SOURCE_DIR}/axiontela.lock.json" _sm_lock)
+    string(JSON SEMANTORYTA_AXIONTELA_VERSION GET "${_sm_lock}" sdks Axiontela version)
+endif()
 configure_package_config_file(cmake/SemantorytaConfig.cmake.in
     "${PROJECT_BINARY_DIR}/SemantorytaConfig.cmake"
     INSTALL_DESTINATION "${SEMANTORYTA_CMAKE_INSTALL_DIR}")
@@ -47,6 +54,12 @@ install(FILES
     "${PROJECT_SOURCE_DIR}/cmake/AxiontelaDependency.cmake"
     "${PROJECT_SOURCE_DIR}/axiontela.lock.json"
     DESTINATION "${SEMANTORYTA_CMAKE_INSTALL_DIR}"
+    COMPONENT Development)
+# 소비자 저장소에 복사해 둘 연결 도구 (다른 SDK 패키지와 같은 자리 — lib/cmake/<SDK>/consumer/)
+install(FILES
+    "${PROJECT_SOURCE_DIR}/cmake/SemantorytaDependency.cmake"
+    "${PROJECT_SOURCE_DIR}/cmake/AxiontelaDependency.cmake"
+    DESTINATION "${SEMANTORYTA_CMAKE_INSTALL_DIR}/consumer"
     COMPONENT Development)
 
 install(FILES LICENSE DESTINATION "." COMPONENT Development)

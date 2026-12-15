@@ -41,7 +41,7 @@ Async (Promise · Future 연동 없음), 격리 (Windows 만, 네트워크 · �
 | FFI (C ABI) | ● | ● | ● (C11) | ● (consumer) | Win | ● (UTF-8 · NULL) | 다른 언어 바인딩 패키지 ○ |
 | CLI | ● | ● | ○ | ● (수동 확인) | Win | — | |
 | Lua 백엔드 | ● | ● | ● | ● | Win | ● | |
-| SandboxScript 백엔드 | ● | ● | ● | ● | Win | ● | 인터럽트 · 디버거 ○ |
+| SandboxScript 백엔드 | ● | ● | ● | ● | Win | ● | 언어 · 게임 API 표 분리 (`ApiProfile`), 인터럽트 · 벽시계 · 디버거 시험함 |
 | Nova 백엔드 | ● | ◐ | ● (진단) | ○ | Win | ● (Restricted 거부) | 실행은 clang 없어 미확인 |
 | Luau · JS · TS · Wasm · Python | ◐ (검토) | ○ | ○ | ○ | — | — | 디렉터리를 만들지 않았다 |
 | ECS · Game API · integrations | ◐ (설계) | ○ | ○ | ○ | — | — | 실행 영역 (Server/Client) 검사는 ● |
@@ -87,7 +87,7 @@ C++: [API.md](API.md). C ABI v1 · 플러그인 ABI v1: [C_ABI.md](C_ABI.md). �
 
 ## 9. 시험 결과 (Windows x64, Debug · Release 모두)
 
-- `semantoryta_tests`: 49 개 시험 (core 7 · Lua 런타임 21 · SandboxScript 6 · 격리 7 · 생성기 · 패키지 · 캐시 · 플러그인 6 · Nova 2) — 전부 통과
+- `semantoryta_tests`: 52 개 시험 (core 7 · Lua 런타임 21 · SandboxScript 9 · 격리 7 · 생성기 · 패키지 · 캐시 · 플러그인 6 · Nova 2) — 전부 통과
   (Nova 시험은 `SEMANTORYTA_NOVA` 가 있을 때만; 없으면 건너뛰고 통과로 세지 않는다)
 - `semantoryta_c_abi`: 통과. 예제 8 개 (ctest 로 실행): 통과.
 - 설치 패키지 → 독립 consumer (C++ · C, Debug · Release): 통과.
@@ -115,7 +115,7 @@ C++: [API.md](API.md). C ABI v1 · 플러그인 ABI v1: [C_ABI.md](C_ABI.md). �
 
 1. Windows x64 외 미검증 (POSIX 격리 코드는 한 번도 컴파일되지 않았다).
 2. Worker 격리에 네트워크 · 파일 읽기 제한이 없다 (모든 OS).
-3. SandboxScript: 벽시계 한도 · 인터럽트 · 디버거 없음 (Sandbox VM 한계).
+3. SandboxScript: 함수 · 예외 중단점과 임의 식 evaluate 는 없다 (VM 디버그가 경로 식만 지원). API 프로필은 프로세스에 하나.
 4. Nova: 임베딩 API 가 없어 함수 호출 · 한도 · 인스턴스 불가; 실행은 LLVM/clang 필요.
 5. Luau · JavaScript · TypeScript · Wasm · Python 백엔드 없음; ECS · 게임 API · integrations 없음; DAP 없음.
 6. 패키지 서명 · 퍼징 · 새니타이저 · 외부 보안 검토 없음.

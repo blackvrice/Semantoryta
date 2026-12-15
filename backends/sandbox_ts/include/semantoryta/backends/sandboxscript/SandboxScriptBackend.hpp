@@ -2,7 +2,7 @@
 // SandboxScript 백엔드 (Semantoryta::BackendSandboxScript) — Sandbox 의 제한형 TypeScript 를 그대로 돌린다.
 // docs/BACKENDS.md "SandboxScript", docs/analysis/SANDBOX_SCRIPT_ANALYSIS.md.
 //
-// 컴파일러 · 검증기 · 인터프리터는 Sandbox 원본 (vendor/script — 수정 없음, foundation 은 Axiontela shim) 이다. 이 어댑터가
+// 컴파일러 · 검증기 · 인터프리터는 Sandbox 에서 옮긴 언어 (<semantoryta/sbs/...>, PROVENANCE.md) 다. 이 어댑터가
 // 하는 일:
 //   - load: 파일 하나 + 상대 import ("./b") 를 호스트 모듈 해석기로 모아 compileScripts → bc::verify (검증 통과만 실행).
 //     바이트코드 (.sbc) 는 Trusted 컨텍스트 + allowBytecode 일 때만 (deserialize → verify).
@@ -24,8 +24,15 @@
 
 #include <semantoryta/backend/Backend.hpp>
 
+namespace semantoryta::sbs::api {
+struct ApiProfile;
+}
+
 namespace semantoryta::backends::sandboxscript {
 
-[[nodiscard]] std::unique_ptr<IScriptBackend> createBackend();
+// profile: 이 프로세스의 SandboxScript API 프로필 (호스트 함수 · 콜백 · 엔진 컴포넌트 표 — <semantoryta/sbs/api/ApiProfile.hpp>).
+// nullptr 면 이미 정해진 프로필 (또는 빈 프로필) 을 쓴다. 다른 프로필이 이미 쓰이고 있으면 nullptr 을 돌려준다
+// (프로필은 프로세스에 하나 — 바이트코드의 Host API 지문이 묶인다).
+[[nodiscard]] std::unique_ptr<IScriptBackend> createBackend(const sbs::api::ApiProfile* profile = nullptr);
 
 } // namespace semantoryta::backends::sandboxscript

@@ -3,7 +3,7 @@ set(_unit_sources main.cpp unit/test_core.cpp unit/test_tooling.cpp unit/test_is
 if(SEMANTORYTA_BACKEND_LUA)
     list(APPEND _unit_sources unit/test_lua_runtime.cpp)
 endif()
-if(SEMANTORYTA_BACKEND_SANDBOXSCRIPT)
+if(SEMANTORYTA_BACKEND_SANDBOXSCRIPT AND SEMANTORYTA_SBS_HAS_SANDBOX_PROFILE)
     list(APPEND _unit_sources unit/test_sandboxscript.cpp)
 endif()
 if(SEMANTORYTA_BACKEND_NOVA)
@@ -13,7 +13,8 @@ add_executable(semantoryta_tests ${_unit_sources})
 target_include_directories(semantoryta_tests PRIVATE third_party)
 target_link_libraries(semantoryta_tests PRIVATE SemantorytaAll SemantorytaIsolation semantoryta_warnings Axiontela::Utility)
 target_compile_definitions(semantoryta_tests PRIVATE
-    SEMANTORYTA_TEST_WORKER="$<TARGET_FILE:semantoryta_worker>")
+    SEMANTORYTA_TEST_WORKER="$<TARGET_FILE:semantoryta_worker>"
+    SEMANTORYTA_SBS_SOURCE_DIR="${PROJECT_SOURCE_DIR}/backends/sandbox_ts")
 if(TARGET semantoryta_worker)
     add_dependencies(semantoryta_tests semantoryta_worker)
 endif()

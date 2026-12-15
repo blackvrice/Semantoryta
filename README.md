@@ -13,7 +13,7 @@
 | 백엔드 | 언어 | 방식 | 상태 |
 |---|---|---|---|
 | `lua` | Lua 5.4.7 | 임베디드 인터프리터 (C++ 로 컴파일) | 구현 · 시험 완료 |
-| `sandboxscript` | Sandbox 의 제한형 TypeScript | Sandbox 컴파일러 · 검증기 · VM 을 그대로 이전 | 구현 · 시험 완료 |
+| `sandboxscript` | Sandbox 의 제한형 TypeScript | Sandbox 에서 옮긴 언어 · VM (`semantoryta::sbs`), 게임 API 표는 호스트가 `ApiProfile` 로 | 구현 · 시험 완료 |
 | `nova` | Nova | Nova 컴파일러 CLI (`nova check` · `nova run`) — 프로세스 밖 | 진단만 동작, 실행은 LLVM 도구가 필요 |
 | (플러그인) | 아무 언어 | C ABI v1 플러그인 (`semantoryta_plugin.h`) | 구현 · 시험 완료 |
 

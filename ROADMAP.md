@@ -7,7 +7,7 @@
 |---|---|---|
 | 0.1.0 | Core · Runtime · Backend 인터페이스 · Value · Context · Instance · 바인딩 · 리플렉션 생성기 · 모듈 · 패키지 · 생명주기 · 이벤트 · 스케줄러 · 코루틴 · 권한 · 한도 · Worker 격리 (Windows) · 핫 리로드 · 디버거 · 프로파일러 · 바이트코드 캐시 · 플러그인 ABI · C ABI · CLI; Lua · SandboxScript 백엔드, Nova CLI 백엔드 | **Windows x64 에서 구현 · 시험** (이 저장소) |
 | 0.2.0 | Linux · macOS · ARM64 CI 통과 (POSIX 격리 코드 첫 검증), ASan/UBSan/TSan 실행, 퍼징 (SMV1 · JSON · 매니페스트 · Worker 프로토콜 · SandboxScript 컴파일러) | 다음 |
-| 0.3.0 | Sandbox 통합 브랜치: `core/script` 를 Semantoryta 어댑터 위로, Sandbox 시험 · ScriptBench 동등성, SandboxScript 디버거 (`vm/Debug`) · 인터럽트 | Sandbox 쪽 작업 |
+| 0.3.0 | Sandbox 통합 브랜치: API 프로필을 Sandbox 로, `core/script` 를 Semantoryta 어댑터 위로, Sandbox 시험 · ScriptBench 동등성, `script/tools` 위치 결정 (SandboxScript 디버거 · 인터럽트는 0.1 에서 완료) | Sandbox 쪽 작업 |
 | 0.4.0 | Luau 백엔드 (interrupt · 샌드박스 · 타입 선언 생성기와 연결) | |
 | 0.5.0 | 격리 강화: Windows AppContainer (네트워크 · 파일 읽기), Linux seccomp + Landlock, macOS sandbox profile; 패키지 서명 | |
 | 0.6.0 | WebAssembly (Wasmtime — fuel/epoch), JavaScript (QuickJS-ng), 일반 TypeScript (변환 단계) | |

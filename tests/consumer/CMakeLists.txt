@@ -17,3 +17,10 @@ target_compile_features(consumer PRIVATE cxx_std_23)
 
 add_executable(consumer_c main.c)
 target_link_libraries(consumer_c PRIVATE Semantoryta::FFI)
+
+# SandboxScript 언어 헤더 (<semantoryta/sbs/...>) 가 패키지에 들어 있고 호스트 프로필 API 를 쓸 수 있는가
+if("SandboxScript" IN_LIST Semantoryta_BACKENDS)
+    add_executable(consumer_sbs main_sbs.cpp)
+    target_link_libraries(consumer_sbs PRIVATE Semantoryta::Semantoryta)
+    target_compile_features(consumer_sbs PRIVATE cxx_std_23)
+endif()

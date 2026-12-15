@@ -5,6 +5,10 @@
 #endif
 #if defined(SEMANTORYTA_HAS_BACKEND_SANDBOXSCRIPT)
 #include <semantoryta/backends/sandboxscript/SandboxScriptBackend.hpp>
+#include <semantoryta/sbs/api/ApiProfile.hpp>
+#if defined(SEMANTORYTA_HAS_SBS_SANDBOX_PROFILE)
+#include <semantoryta/sbs/profiles/SandboxProfile.hpp>
+#endif
 #endif
 #if defined(SEMANTORYTA_HAS_BACKEND_NOVA)
 #include <semantoryta/backends/nova/NovaBackend.hpp>
@@ -41,7 +45,16 @@ std::vector<std::string> registerBuiltinBackends(Runtime& runtime) {
     add(backends::lua::createBackend());
 #endif
 #if defined(SEMANTORYTA_HAS_BACKEND_SANDBOXSCRIPT)
-    add(backends::sandboxscript::createBackend());
+    {
+        // 호스트가 자기 API 프로필을 이미 주었으면 그것을 쓴다. 아니면 (빌드에 있으면) 이전 중인 Sandbox 프로필
+        const sbs::api::ApiProfile* profile = nullptr;
+#if defined(SEMANTORYTA_HAS_SBS_SANDBOX_PROFILE)
+        if (!sbs::api::apiProfileSet() && !sbs::api::apiProfileFrozen()) {
+            profile = &sbs::profiles::sandboxApiProfile();
+        }
+#endif
+        add(backends::sandboxscript::createBackend(profile));
+    }
 #endif
 #if defined(SEMANTORYTA_HAS_BACKEND_NOVA)
     add(backends::nova::createBackend());

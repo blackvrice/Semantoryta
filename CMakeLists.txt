@@ -13,7 +13,9 @@ project(Semantoryta VERSION ${_semantoryta_version}
 #   Semantoryta::Isolation            Worker 프로세스 격리 (Windows Job Object · POSIX rlimit)
 #   Semantoryta::FFI                  C ABI (semantoryta.h) — 공유 라이브러리 semantoryta_c
 #   Semantoryta::BackendLua           Lua 5.4 (선택 — SEMANTORYTA_BACKEND_LUA)
-#   Semantoryta::BackendSandboxScript Sandbox 의 제한형 TypeScript (SandboxScript) — Sandbox 에서 이전 (선택)
+#   Semantoryta::BackendSandboxScript Sandbox 의 제한형 TypeScript (SandboxScript) 백엔드 (선택)
+#   Semantoryta::SandboxScriptLanguage SandboxScript 언어 · VM (<semantoryta/sbs/...>, 네임스페이스 semantoryta::sbs)
+#   Semantoryta::SandboxScriptProfile  [이전 중] Sandbox 게임 API 표 — Sandbox 로 옮겨 갈 데이터
 #   Semantoryta::BackendNova          Nova CLI 연동 (프로세스 밖 — 선택)
 #   Semantoryta::Semantoryta          위의 켜진 것 전부
 #
@@ -154,6 +156,11 @@ foreach(b IN LISTS SEMANTORYTA_BACKENDS)
     string(TOUPPER "${b}" bu)
     target_compile_definitions(SemantorytaBuiltinBackends PRIVATE SEMANTORYTA_HAS_BACKEND_${bu}=1)
 endforeach()
+if(SEMANTORYTA_SBS_HAS_SANDBOX_PROFILE)
+    # [이전 중] Sandbox 게임 API 프로필 — Sandbox 가 Semantoryta 패키지로 옮기면 Sandbox 쪽이 자기 프로필을 준다
+    target_link_libraries(SemantorytaBuiltinBackends PUBLIC SemantorytaSandboxScriptProfile)
+    target_compile_definitions(SemantorytaBuiltinBackends PRIVATE SEMANTORYTA_HAS_SBS_SANDBOX_PROFILE=1)
+endif()
 
 # --- C ABI --------------------------------------------------------------------
 add_library(SemantorytaFFI SHARED src/ffi/CApi.cpp)

@@ -1,5 +1,19 @@
 # Changelog
 
+## 미출시 (0.1.0 다음)
+
+- SandboxScript 경계를 다시 그었다: 언어 · VM 은 Semantoryta 소유 (`semantoryta::sbs`, 공개 헤더 `<semantoryta/sbs/…>`,
+  `Semantoryta::SandboxScriptLanguage`), 게임 API 표 데이터는 호스트가 `ApiProfile` 로 준다 (Sandbox 표는 이전 중 사본
+  `Semantoryta::SandboxScriptProfile`, 옵션 `SEMANTORYTA_SBS_SANDBOX_PROFILE`). `vendor/` · `compat/` 는 없어졌다.
+- `backends::sandboxscript::createBackend(const sbs::api::ApiProfile*)` — 프로필 인자 (기본 nullptr).
+- SandboxScript: `interrupt()` · 벽시계 한도 (`wallTimeMs` → `ExecutionTimeout`), 디버거 연결 (`attachDebugger`).
+  능력 `execution-interrupt` · `debugging` 이 켜졌다.
+- 소비자 연결 도구 `cmake/SemantorytaDependency.cmake` (PACKAGE · SYSTEM · SOURCE — 잠금 파일 · SHA-256 · 캐시, 다른 SDK 와 같은 방식),
+  패키지 `lib/cmake/Semantoryta/consumer/` 에 설치. 설정 파일이 `Semantoryta_AXIONTELA_VERSION` 을 알리고 그 Axiontela 판을 EXACT 로 찾는다.
+- SandboxScript foundation: `Expected` 를 using 선언으로 (호스트의 같은 이름과 모호하지 않게), 쓰지 않는 `kLastErrorCode` 제거.
+  사용자에게 보이는 글 세 곳을 Sandbox 90ca8a15 (언어 이름 GenesyraScript) 와 맞췄다.
+- 진단 고치는 법 표 = 컴파일러 소스 시험을 Sandbox 에서 옮겨 왔다.
+
 ## 0.1.0 — 미출시
 
 처음 버전. Windows x64 (MSVC 19.44) 에서만 빌드 · 시험함.

@@ -158,6 +158,10 @@ Value Value::array(Array items) {
 Value Value::array(std::initializer_list<Value> items) {
     return array(Array(items));
 }
+Value Value::map() {
+    return map(Map{});
+}
+
 Value Value::map(Map entries) {
     Value v;
     v.m_data = std::make_shared<Map>(std::move(entries));

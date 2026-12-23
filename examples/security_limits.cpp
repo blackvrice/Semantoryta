@@ -22,6 +22,7 @@ int main() {
     ContextConfig cfg = ContextConfig::restricted("untrusted", "lua");
     cfg.limits.instructions = 1'000'000;
     cfg.limits.memoryBytes = 8u << 20;
+    cfg.limits.wallTimeMs = 30000; // 명령 · 메모리 한도를 보여 주는 예제 — 느린 빌드에서 시간 한도가 먼저 걸리지 않게
     auto ctx = runtime.createContext(cfg);
     if (!ctx) {
         return 1;

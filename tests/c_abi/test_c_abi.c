@@ -54,6 +54,7 @@ int main(void) {
         cfg.permission_count = 1;
         cfg.native_modules = mods;
         cfg.native_module_count = 1;
+        cfg.wall_time_ms = 60000; /* 아래에서 명령 수 한도를 본다 — ASan 빌드에서 시간 한도가 먼저 걸리지 않게 */
         CHECK(semantoryta_context_create(rt, &cfg, &ctx) == SEMANTORYTA_OK);
     }
     /* 컨텍스트가 생긴 뒤 등록은 거부 */

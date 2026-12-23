@@ -42,8 +42,8 @@ jobs:
         run: |
           extra=""
           if [ -n "${{ matrix.cxx }}" ]; then extra="-DCMAKE_CXX_COMPILER=${{ matrix.cxx }}"; fi
-          # Axiontela 0.1.0 패키지는 linux-x64 · macos-arm64 · windows-x64 만 있다 — 그 밖 (ARM64 Linux) 은 SOURCE 모드
-          if [ "${{ matrix.os }}" = "ubuntu-24.04-arm" ]; then
+          # Axiontela 0.1.0 패키지는 linux-x64-gnu · macos-arm64 · windows-x64 만 있다 — 그 밖 (ARM64 Linux · Clang Linux) 은 SOURCE 모드
+          if [ "${{ matrix.os }}" = "ubuntu-24.04-arm" ] || [ "${{ matrix.preset }}" = "linux-clang" ]; then
             git clone --depth 1 --branch v0.1.0 https://github.com/blackvrice/Axiontela.git ../Axiontela
             extra="$extra -DSEMANTORYTA_AXIONTELA_MODE=SOURCE"
           fi

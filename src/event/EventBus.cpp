@@ -175,7 +175,7 @@ DispatchReport EventBus::dispatchQueued(usize maxEvents) {
 usize EventBus::subscriberCount(std::string_view name) const {
     usize n = 0;
     for (const Subscriber& s : m_subscribers) {
-        n += (s.active && s.name == name) ? 1 : 0;
+        n += (s.active && s.name == name) ? usize{1} : usize{0};
     }
     return n;
 }

@@ -45,7 +45,9 @@ TEST_CASE("isolation: worker runs a script and returns values") {
 }
 
 TEST_CASE("isolation: script limits still apply inside the worker") {
-    auto w = WorkerProcess::spawn(config());
+    WorkerConfig c = config();
+    c.scriptLimits.wallTimeMs = 60000; // 명령 수 한도를 본다 — 느린 빌드 (ASan) 에서 시간 한도가 먼저 걸리지 않게
+    auto w = WorkerProcess::spawn(c);
     REQUIRE(w.has_value());
     auto r = (*w)->run("loop.lua", "while true do end");
     REQUIRE_FALSE(r.has_value());

@@ -201,7 +201,9 @@ public:
     [[nodiscard]] static Value bytes(std::span<const u8> b);
     [[nodiscard]] static Value array(Array items = {});
     [[nodiscard]] static Value array(std::initializer_list<Value> items);
-    [[nodiscard]] static Value map(Map entries = {});
+    // 기본 인자 (= {}) 로 두면 MapEntry 가 불완전한 시점에 vector<MapEntry> 가 인스턴스화된다 (libc++ · Clang 오류)
+    [[nodiscard]] static Value map();
+    [[nodiscard]] static Value map(Map entries);
     [[nodiscard]] static Value map(std::initializer_list<std::pair<Value, Value>> entries);
 
     [[nodiscard]] ValueType type() const noexcept { return static_cast<ValueType>(m_data.index()); }

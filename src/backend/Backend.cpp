@@ -60,5 +60,31 @@ Result<> IBackendContext::attachDebugger(DebugSession*) {
 Result<std::string> IBackendContext::dumpBytecode(ScriptId, bool) {
     return unsupported("?", "bytecode");
 }
+Result<> IBackendContext::applyGcPolicy(const GcPolicy&) {
+    return unsupported("?", "gc policy");
+}
+Result<> IBackendContext::gcStep(u32) {
+    return unsupported("?", "incremental gc");
+}
+Result<> IBackendContext::clearModuleCache(std::string_view) {
+    return {};
+}
+Result<std::string> IBackendContext::saveSnapshot() {
+    return unsupported("?", "state serialization");
+}
+Result<> IBackendContext::restoreSnapshot(std::string_view) {
+    return unsupported("?", "state serialization");
+}
+Result<> IBackendContext::resetDeterministicState(u64) {
+    return unsupported("?", "deterministic state reset");
+}
+void IBackendContext::setDeterministicTime(f64) noexcept {}
+
+Result<> IScriptBackend::validateBytecode(std::string_view) const {
+    return unsupported(info().name, "bytecode validation");
+}
+Result<std::string> IScriptBackend::disassembleBytecode(std::string_view) const {
+    return unsupported(info().name, "bytecode disassembler");
+}
 
 } // namespace semantoryta

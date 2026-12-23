@@ -46,16 +46,6 @@ class Runtime;
 class Context;
 class ScriptInstance;
 
-class CancellationToken {
-public:
-    CancellationToken() : m_flag(std::make_shared<std::atomic<bool>>(false)) {}
-    void cancel() const noexcept { m_flag->store(true, std::memory_order_release); }
-    [[nodiscard]] bool cancelled() const noexcept { return m_flag->load(std::memory_order_acquire); }
-
-private:
-    std::shared_ptr<std::atomic<bool>> m_flag;
-};
-
 struct TaskOptions {
     std::string name;
     i32 priority = 0;

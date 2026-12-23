@@ -346,6 +346,14 @@ RuntimeStats Runtime::statistics() const {
     s.contexts = m_contexts.size();
     for (const auto& [id, c] : m_contexts) {
         s.instances += c->instances().size();
+        const MemoryStats ms = c->memoryStats();
+        s.totalHeapBytes += ms.heapBytes;
+        s.peakHeapBytes += ms.peakHeapBytes;
+        s.totalAllocations += ms.allocations;
+        s.totalDeallocations += ms.deallocations;
+        s.totalFailedAllocations += ms.failedAllocations;
+        s.totalGcRuns += ms.gcRuns;
+        s.totalGcTimeNs += ms.gcTimeNs;
     }
     s.liveObjects = m_objects.liveCount();
     s.nativeCalls = m_nativeCalls.load(std::memory_order_relaxed);

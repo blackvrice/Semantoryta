@@ -181,6 +181,19 @@ const char* semantoryta_version_string(void) {
     return v.c_str();
 }
 
+void semantoryta_version_numbers(uint32_t* major, uint32_t* minor, uint32_t* patch) {
+    const BuildInfo info = buildInfo();
+    if (major != nullptr) {
+        *major = info.major;
+    }
+    if (minor != nullptr) {
+        *minor = info.minor;
+    }
+    if (patch != nullptr) {
+        *patch = info.patch;
+    }
+}
+
 const char* semantoryta_last_error(void) {
     return t_error.message.c_str();
 }
@@ -282,6 +295,13 @@ semantoryta_status semantoryta_runtime_get_statistics(semantoryta_runtime* runti
         full.native_calls_denied = s.nativeCallsDenied;
         full.cross_context_calls = s.crossContextCalls;
         full.events_published = s.eventsPublished;
+        full.total_heap_bytes = s.totalHeapBytes;
+        full.peak_heap_bytes = s.peakHeapBytes;
+        full.total_allocations = s.totalAllocations;
+        full.total_deallocations = s.totalDeallocations;
+        full.total_failed_allocations = s.totalFailedAllocations;
+        full.total_gc_runs = s.totalGcRuns;
+        full.total_gc_time_ns = s.totalGcTimeNs;
         const u32 callerSize = out->struct_size;
         std::memcpy(out, &full, std::min<usize>(callerSize, sizeof(full)));
         out->struct_size = callerSize;
@@ -337,6 +357,23 @@ semantoryta_status semantoryta_backend_register_plugin(semantoryta_runtime* runt
             return fail(b.error());
         }
         if (auto r = runtime->rt->registerBackend(std::move(*b)); !r) {
+            return fail(r.error());
+        }
+        return SEMANTORYTA_OK;
+    });
+}
+
+semantoryta_status semantoryta_backend_validate_bytecode(semantoryta_runtime* runtime, const char* backend,
+                                                         const uint8_t* data, size_t length) {
+    return guarded([&]() -> semantoryta_status {
+        SEMANTORYTA_REQUIRE(runtime != nullptr && runtime->rt && backend != nullptr, "NULL argument");
+        SEMANTORYTA_REQUIRE(data != nullptr || length == 0, "data is NULL");
+        const IScriptBackend* b = runtime->rt->backend(backend);
+        if (b == nullptr) {
+            return fail(SEMANTORYTA_ERROR_NOT_FOUND, std::format("backend '{}' is not registered", backend));
+        }
+        const std::string_view view(reinterpret_cast<const char*>(data), length);
+        if (auto r = b->validateBytecode(view); !r) {
             return fail(r.error());
         }
         return SEMANTORYTA_OK;
@@ -476,6 +513,87 @@ void semantoryta_context_interrupt(semantoryta_context* context) {
         }
     } catch (...) {
     }
+}
+
+semantoryta_status semantoryta_context_collect_garbage(semantoryta_context* context) {
+    return guarded([&]() -> semantoryta_status {
+        SEMANTORYTA_CONTEXT(c, context);
+        c->collectGarbage();
+        return SEMANTORYTA_OK;
+    });
+}
+
+semantoryta_status semantoryta_context_pause(semantoryta_context* context) {
+    return guarded([&]() -> semantoryta_status {
+        SEMANTORYTA_CONTEXT(c, context);
+        if (auto r = c->pause(); !r) {
+            return fail(r.error());
+        }
+        return SEMANTORYTA_OK;
+    });
+}
+
+semantoryta_status semantoryta_context_resume(semantoryta_context* context) {
+    return guarded([&]() -> semantoryta_status {
+        SEMANTORYTA_CONTEXT(c, context);
+        if (auto r = c->resumeExecution(); !r) {
+            return fail(r.error());
+        }
+        return SEMANTORYTA_OK;
+    });
+}
+
+semantoryta_status semantoryta_context_reset(semantoryta_context* context) {
+    return guarded([&]() -> semantoryta_status {
+        SEMANTORYTA_CONTEXT(c, context);
+        if (auto r = c->reset(); !r) {
+            return fail(r.error());
+        }
+        return SEMANTORYTA_OK;
+    });
+}
+
+semantoryta_status semantoryta_context_get_memory_stats(semantoryta_context* context, semantoryta_memory_stats* out) {
+    return guarded([&]() -> semantoryta_status {
+        SEMANTORYTA_CONTEXT(c, context);
+        SEMANTORYTA_REQUIRE(out != nullptr && out->struct_size >= sizeof(u32), "out is NULL or struct_size is not set");
+        const MemoryStats s = c->memoryStats();
+        semantoryta_memory_stats full{};
+        full.struct_size = sizeof(full);
+        full.heap_bytes = s.heapBytes;
+        full.peak_heap_bytes = s.peakHeapBytes;
+        full.limit_bytes = s.limitBytes;
+        full.allocations = s.allocations;
+        full.deallocations = s.deallocations;
+        full.failed_allocations = s.failedAllocations;
+        full.gc_runs = s.gcRuns;
+        full.gc_time_ns = s.gcTimeNs;
+        const u32 callerSize = out->struct_size;
+        std::memcpy(out, &full, std::min<usize>(callerSize, sizeof(full)));
+        out->struct_size = callerSize;
+        return SEMANTORYTA_OK;
+    });
+}
+
+semantoryta_status semantoryta_context_get_execution_stats(semantoryta_context* context,
+                                                           semantoryta_execution_stats* out) {
+    return guarded([&]() -> semantoryta_status {
+        SEMANTORYTA_CONTEXT(c, context);
+        SEMANTORYTA_REQUIRE(out != nullptr && out->struct_size >= sizeof(u32), "out is NULL or struct_size is not set");
+        const ExecutionStats s = c->executionStats();
+        semantoryta_execution_stats full{};
+        full.struct_size = sizeof(full);
+        full.calls = s.calls;
+        full.instructions = s.instructions;
+        full.last_instructions = s.lastInstructions;
+        full.errors = s.errors;
+        full.interrupts = s.interrupts;
+        full.limit_violations = s.limitViolations;
+        const u32 callerSize = out->struct_size;
+        std::memcpy(out, &full, std::min<usize>(callerSize, sizeof(full)));
+        out->struct_size = callerSize;
+        return SEMANTORYTA_OK;
+    });
 }
 
 // --- 스크립트 -------------------------------------------------------------------------------------------------

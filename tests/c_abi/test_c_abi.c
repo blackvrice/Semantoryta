@@ -108,9 +108,38 @@ int main(void) {
     }
     {
         semantoryta_runtime_statistics st;
+        semantoryta_memory_stats ms;
+        semantoryta_execution_stats es;
+        uint32_t maj = 0, min = 0, pat = 0;
+        const uint8_t bad_bc[] = {0x00, 0x01, 0x02, 0x03};
+
+        semantoryta_version_numbers(&maj, &min, &pat);
+        CHECK(maj == 0 && min >= 1);
+
         memset(&st, 0, sizeof(st));
         st.struct_size = sizeof(st);
-        CHECK(semantoryta_runtime_get_statistics(rt, &st) == SEMANTORYTA_OK && st.contexts == 1 && st.native_calls >= 1);
+        CHECK(semantoryta_runtime_get_statistics(rt, &st) == SEMANTORYTA_OK && st.contexts == 1 &&
+              st.native_calls >= 1 && st.total_heap_bytes > 0);
+
+        memset(&ms, 0, sizeof(ms));
+        ms.struct_size = sizeof(ms);
+        CHECK(semantoryta_context_collect_garbage(ctx) == SEMANTORYTA_OK);
+        CHECK(semantoryta_context_get_memory_stats(ctx, &ms) == SEMANTORYTA_OK && ms.heap_bytes > 0 &&
+              ms.allocations > 0 && ms.gc_runs >= 1);
+
+        memset(&es, 0, sizeof(es));
+        es.struct_size = sizeof(es);
+        CHECK(semantoryta_context_get_execution_stats(ctx, &es) == SEMANTORYTA_OK && es.calls >= 2);
+
+        /* 일시정지 -> 호출 거부 -> 재개 -> 리셋 */
+        CHECK(semantoryta_context_pause(ctx) == SEMANTORYTA_OK);
+        CHECK(semantoryta_function_invoke(ctx, "greet", NULL, 0, NULL) == SEMANTORYTA_ERROR_INVALID_STATE);
+        CHECK(semantoryta_context_resume(ctx) == SEMANTORYTA_OK);
+        CHECK(semantoryta_context_reset(ctx) == SEMANTORYTA_OK);
+
+        /* 잘못된 바이트코드 검증 거부 */
+        CHECK(semantoryta_backend_validate_bytecode(rt, "lua", bad_bc, sizeof(bad_bc)) ==
+              SEMANTORYTA_ERROR_INTEGRITY);
     }
     semantoryta_context_destroy(ctx);
     semantoryta_runtime_destroy(rt);

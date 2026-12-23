@@ -237,6 +237,64 @@ export function fib(n: i32): i32 { if (n < 2) { return n } return fib(n - 1) + f
                     (after - before) * 1024 * 1024 / count);
     }
 
+    // --- v0.3.0 추가 벤치마크: 문자열 · 배열/객체 · 코루틴 전환 · 다중 컨텍스트 ------------------------------
+    {
+        check(lua.run(ScriptSource::text("extra_bench.lua", R"(
+function str_work(n)
+    local t = {}
+    for i = 1, n do t[i] = "k" .. i end
+    return table.concat(t, ",")
+end
+function arr_work(n)
+    local a = {}
+    for i = 1, n do a[i] = i * 2 end
+    local s = 0
+    for i = 1, n do s = s + a[i] end
+    return s
+end
+function co_pingpong()
+    local i = 0
+    while true do
+        i = i + 1
+        coroutine.yield(i)
+    end
+end
+)")).has_value(),
+              "extra bench");
+        bench("lua string concat 1000 items (per run)", 20, 1, [&] {
+            sink = sink + static_cast<double>(lua.call("str_work", std::vector<Value>{Value(1000)})->string()->size());
+        });
+        bench("lua array write+sum 10000 items (per run)", 20, 1, [&] {
+            sink = sink + lua.call("arr_work", std::vector<Value>{Value(10000)})->toDouble().value();
+        });
+        auto coFn = lua.function("co_pingpong");
+        auto co = lua.createCoroutine(*coFn);
+        check(co.has_value(), "coroutine bench");
+        bench("lua coroutine resume/yield round trip", 50, 2000, [&] {
+            sink = sink + lua.resume(*co)->value.toDouble().value();
+        });
+        lua.destroyCoroutine(*co);
+
+        // 다중 컨텍스트 (4개) 순차 호출 비용
+        std::vector<Context*> multiCtx;
+        for (int i = 0; i < 4; ++i) {
+            auto mc = rt.createContext(ContextConfig::restricted("mc_" + std::to_string(i), "lua"));
+            check(mc.has_value(), "multi context");
+            check((*mc)->run(ScriptSource::text("m.lua", "function step(x) return x + 1 end")).has_value(), "mc script");
+            multiCtx.push_back(*mc);
+        }
+        const std::vector<Value> arg1{Value(1)};
+        bench("multi-context (4 contexts) call step(1)", 40, 500, [&] {
+            for (Context* c : multiCtx) {
+                sink = sink + c->call("step", arg1)->toDouble().value();
+            }
+        });
+        const MemoryStats ms = lua.memoryStats();
+        std::printf("    lua bench context memory: heap=%llu B, peak=%llu B, allocs=%llu, frees=%llu\n",
+                    static_cast<unsigned long long>(ms.heapBytes), static_cast<unsigned long long>(ms.peakHeapBytes),
+                    static_cast<unsigned long long>(ms.allocations), static_cast<unsigned long long>(ms.deallocations));
+    }
+
     // --- 핫 리로드 --------------------------------------------------------------------------------------------
     {
         auto hc = rt.createContext(ContextConfig::restricted("hr", "lua"));

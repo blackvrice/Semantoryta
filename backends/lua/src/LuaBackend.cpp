@@ -29,7 +29,10 @@
 #include <semantoryta/debugger/Debugger.hpp>
 #include <semantoryta/profiler/Profiler.hpp>
 #include <semantoryta/serialization/Json.hpp>
+#include <semantoryta/serialization/ValueSerializer.hpp>
 #include <semantoryta/type/TypeRegistry.hpp>
+#include <array>
+#include <unordered_set>
 
 #include "lauxlib.h"
 #include "lua.h"
@@ -140,8 +143,49 @@ public:
     void interrupt() noexcept override { m_interrupt.store(true, std::memory_order_release); }
     void collectGarbage() override {
         if (m_L != nullptr && m_entryDepth == 0) {
+            const auto t0 = std::chrono::steady_clock::now();
             lua_gc(m_L, LUA_GCCOLLECT);
+            const auto dt = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0);
+            ++m_gcRuns;
+            m_gcTimeNs += static_cast<u64>(dt.count());
         }
+    }
+    Result<> applyGcPolicy(const GcPolicy& policy) override {
+        if (m_L == nullptr) {
+            return makeError(ErrorCode::InvalidState, "Lua state is not open");
+        }
+        switch (policy.mode) {
+        case GcMode::Manual:
+            lua_gc(m_L, LUA_GCSTOP);
+            break;
+        case GcMode::Incremental:
+            lua_gc(m_L, LUA_GCRESTART);
+            lua_gc(m_L, LUA_GCINC, static_cast<int>(policy.pause), static_cast<int>(policy.stepMultiplier),
+                   static_cast<int>(policy.stepSizeLog2));
+            break;
+        case GcMode::Generational:
+            lua_gc(m_L, LUA_GCRESTART);
+            lua_gc(m_L, LUA_GCGEN, 20, 100);
+            break;
+        case GcMode::Auto:
+            lua_gc(m_L, LUA_GCRESTART);
+            break;
+        }
+        return {};
+    }
+    Result<> gcStep(u32 stepKb) override {
+        if (m_L == nullptr) {
+            return makeError(ErrorCode::InvalidState, "Lua state is not open");
+        }
+        if (m_entryDepth != 0) {
+            return makeError(ErrorCode::InvalidState, "cannot run gcStep while Lua is executing");
+        }
+        const auto t0 = std::chrono::steady_clock::now();
+        lua_gc(m_L, LUA_GCSTEP, static_cast<int>(stepKb));
+        const auto dt = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0);
+        ++m_gcRuns;
+        m_gcTimeNs += static_cast<u64>(dt.count());
+        return {};
     }
     [[nodiscard]] MemoryStats memoryStats() const override {
         MemoryStats s;
@@ -150,6 +194,9 @@ public:
         s.limitBytes = m_memLimit;
         s.allocations = m_allocations;
         s.failedAllocations = m_failedAllocations;
+        s.deallocations = m_deallocations;
+        s.gcRuns = m_gcRuns;
+        s.gcTimeNs = m_gcTimeNs;
         return s;
     }
     [[nodiscard]] ExecutionStats executionStats() const override { return m_stats; }
@@ -158,6 +205,11 @@ public:
         return {};
     }
     Result<std::string> dumpBytecode(ScriptId script, bool stripDebugInfo) override;
+    Result<> clearModuleCache(std::string_view canonicalName) override;
+    Result<std::string> saveSnapshot() override;
+    Result<> restoreSnapshot(std::string_view blob) override;
+    Result<> resetDeterministicState(u64 seed) override;
+    void setDeterministicTime(f64 seconds) noexcept override { m_deterministicTime = seconds; }
 
     // --- IDebugInspector (멈춘 동안만 유효) ---
     [[nodiscard]] std::vector<DebugFrame> callStack() const override;
@@ -178,6 +230,7 @@ public:
     static int luaPublish(lua_State* L);
     static int luaSubscribe(lua_State* L);
     static int luaUnsubscribe(lua_State* L);
+    static int luaTime(lua_State* L);
     void raiseResult(lua_State* L, const Error& e);
     static int luaLoad(lua_State* L);
     static int luaCollectGarbage(lua_State* L);
@@ -246,11 +299,15 @@ private:
     lua_State* m_L = nullptr;
 
     // 메모리
+    CustomAllocator m_allocator;
     u64 m_heap = 0;
     u64 m_peak = 0;
     u64 m_memLimit = 0;
     u64 m_allocations = 0;
+    u64 m_deallocations = 0;
     u64 m_failedAllocations = 0;
+    u64 m_gcRuns = 0;
+    u64 m_gcTimeNs = 0;
     bool m_memoryRefused = false;
 
     // 실행
@@ -259,10 +316,14 @@ private:
     u64 m_instructions = 0;
     u64 m_instrLimit = 0;
     u32 m_depthLimit = 0;
+    u32 m_callDepth = 0;
     int m_hookCount = kDefaultHookCount;
     bool m_hasDeadline = false;
     std::chrono::steady_clock::time_point m_deadline{};
     u32 m_entryDepth = 0;
+    f64 m_deterministicTime = 0.0;
+    u64 m_seed = 0;
+    std::chrono::steady_clock::time_point m_createdAt{std::chrono::steady_clock::now()};
     ExecutionStats m_stats;
     std::optional<Error> m_nativeError;
     std::vector<StackFrame> m_lastStack;
@@ -308,7 +369,12 @@ void* LuaContext::allocate(void* ud, void* ptr, size_t osize, size_t nsize) noex
     if (nsize == 0) {
         if (ptr != nullptr) {
             self->m_heap -= old;
-            std::free(ptr);
+            ++self->m_deallocations;
+            if (self->m_allocator) {
+                (void)self->m_allocator.reallocFn(self->m_allocator.userData, ptr, old, 0);
+            } else {
+                std::free(ptr);
+            }
         }
         return nullptr;
     }
@@ -318,7 +384,9 @@ void* LuaContext::allocate(void* ud, void* ptr, size_t osize, size_t nsize) noex
         self->m_memoryRefused = true;
         return nullptr;
     }
-    void* p = std::realloc(ptr, nsize);
+    void* p = self->m_allocator
+                  ? self->m_allocator.reallocFn(self->m_allocator.userData, ptr, old, nsize)
+                  : std::realloc(ptr, nsize);
     if (p == nullptr) {
         ++self->m_failedAllocations;
         return nullptr;
@@ -422,9 +490,16 @@ void LuaContext::onCall(lua_State* L, lua_Debug* ar) {
     }
     checkTripAndRaise(L);
     if (m_depthLimit != 0) {
-        lua_Debug probe;
-        if (lua_getstack(L, static_cast<int>(m_depthLimit), &probe) != 0) {
-            tripAndRaise(L, Trip::Depth);
+        if (ar->event != LUA_HOOKTAILCALL) {
+            ++m_callDepth;
+        }
+        if (m_callDepth > m_depthLimit) {
+            // pcall 언와인드 후 드리프트 방지를 위해 한도 도달 시에만 실제 스택 깊이를 확인한다
+            lua_Debug probe;
+            if (lua_getstack(L, static_cast<int>(m_depthLimit), &probe) != 0) {
+                tripAndRaise(L, Trip::Depth);
+            }
+            m_callDepth = stackDepth(L);
         }
     }
     if (m_profiler != nullptr) {
@@ -445,6 +520,9 @@ void LuaContext::onCall(lua_State* L, lua_Debug* ar) {
 }
 
 void LuaContext::onReturn() {
+    if (m_callDepth > 0) {
+        --m_callDepth;
+    }
     if (m_profiler != nullptr && m_profDepth > 0) {
         m_profiler->leave();
         --m_profDepth;
@@ -510,10 +588,7 @@ void LuaContext::onLine(lua_State* L, lua_Debug* ar) {
 void LuaContext::installHooks(lua_State* T) {
     int mask = LUA_MASKCOUNT;
     if (m_depthLimit != 0 || m_profiler != nullptr) {
-        mask |= LUA_MASKCALL;
-    }
-    if (m_profiler != nullptr) {
-        mask |= LUA_MASKRET;
+        mask |= LUA_MASKCALL | LUA_MASKRET;
     }
     if (m_debug != nullptr) {
         mask |= LUA_MASKLINE;
@@ -529,6 +604,7 @@ void LuaContext::beginEntry(lua_State* T) {
         m_instructions = 0;
         m_instrLimit = p.limits.instructions;
         m_depthLimit = p.limits.stackDepth;
+        m_callDepth = 0;
         m_hookCount = kDefaultHookCount;
         if (m_instrLimit != 0 && m_instrLimit < static_cast<u64>(m_hookCount)) {
             m_hookCount = static_cast<int>(std::max<u64>(1, m_instrLimit));
@@ -1194,18 +1270,31 @@ int LuaContext::nativeTrampoline(lua_State* L) {
     LuaContext* self = contextOf(L);
     const auto* fn = static_cast<const NativeFunction*>(lua_touserdata(L, lua_upvalueindex(1)));
     const int n = lua_gettop(L);
-    std::vector<Value> args;
-    args.reserve(static_cast<usize>(n));
+    // 인자가 8개 이하인 일반 경로에서는 스택 버퍼를 사용해 힙 할당을 제거한다
+    constexpr int kSmallArgs = 8;
+    std::array<Value, kSmallArgs> smallBuf;
+    std::vector<Value> largeBuf;
+    Value* argData = smallBuf.data();
+    if (n > kSmallArgs) {
+        largeBuf.resize(static_cast<usize>(n));
+        argData = largeBuf.data();
+    }
     for (int i = 1; i <= n; ++i) {
         auto v = self->toValue(L, i);
         if (!v) {
             self->m_nativeError = v.error();
             self->raise(L, std::format("{}: argument #{}: {}", fn->qualified, i, v.error().message));
         }
-        args.push_back(std::move(*v));
+        argData[static_cast<usize>(i - 1)] = std::move(*v);
     }
-    auto r = self->m_host.callNative(*fn, args);
-    args.clear();
+    auto r = self->m_host.callNative(*fn, std::span<const Value>(argData, static_cast<usize>(n)));
+    if (n > kSmallArgs) {
+        largeBuf.clear();
+    } else {
+        for (int i = 0; i < n; ++i) {
+            smallBuf[static_cast<usize>(i)] = Value();
+        }
+    }
     if (!r) {
         Error e = r.error();
         std::string msg = e.message;
@@ -1663,14 +1752,16 @@ void LuaContext::openLibraries() {
     lua_setglobal(L, "print");
     lua_pushcfunction(L, &LuaContext::luaRequire);
     lua_setglobal(L, "require");
-    // semantoryta.publish · subscribe · unsubscribe — 권한 검사는 호스트 (Context) 가 한다
-    lua_createtable(L, 0, 3);
+    // semantoryta.publish · subscribe · unsubscribe · time — 권한 검사는 호스트 (Context) 가 한다
+    lua_createtable(L, 0, 4);
     lua_pushcfunction(L, &LuaContext::luaPublish);
     lua_setfield(L, -2, "publish");
     lua_pushcfunction(L, &LuaContext::luaSubscribe);
     lua_setfield(L, -2, "subscribe");
     lua_pushcfunction(L, &LuaContext::luaUnsubscribe);
     lua_setfield(L, -2, "unsubscribe");
+    lua_pushcfunction(L, &LuaContext::luaTime);
+    lua_setfield(L, -2, "time");
     lua_setglobal(L, "semantoryta");
     // 결정적 난수
     if (p.deterministic) {
@@ -1737,7 +1828,9 @@ void LuaContext::exposeGlobals() {
 
 Result<> LuaContext::open() {
     const ContextPolicy& p = m_host.policy();
+    m_allocator = p.allocator;
     m_memLimit = p.limits.memoryBytes;
+    m_seed = p.seed;
     if (p.deterministic) {
         semantoryta_lua_set_seed(static_cast<unsigned int>((p.seed ^ (p.seed >> 32)) & 0xFFFFFFFFu));
     } else {
@@ -2275,6 +2368,269 @@ Result<Value> LuaContext::evaluate(u32 level, std::string_view expression) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// 시간 · 모듈 캐시 · 스냅샷 · 결정론적 상태 제어
+
+int LuaContext::luaTime(lua_State* L) {
+    LuaContext* self = contextOf(L);
+    if (self->m_host.policy().deterministic) {
+        lua_pushnumber(L, static_cast<lua_Number>(self->m_deterministicTime));
+    } else {
+        const auto dt = std::chrono::steady_clock::now() - self->m_createdAt;
+        lua_pushnumber(L, static_cast<lua_Number>(std::chrono::duration<f64>(dt).count()));
+    }
+    return 1;
+}
+
+Result<> LuaContext::clearModuleCache(std::string_view canonicalName) {
+    if (m_L == nullptr || m_loadedRef == LUA_NOREF) {
+        return {};
+    }
+    lua_rawgeti(m_L, LUA_REGISTRYINDEX, m_loadedRef);
+    if (canonicalName.empty()) {
+        // 전체 캐시 테이블 교체
+        lua_pop(m_L, 1);
+        luaL_unref(m_L, LUA_REGISTRYINDEX, m_loadedRef);
+        lua_newtable(m_L);
+        m_loadedRef = luaL_ref(m_L, LUA_REGISTRYINDEX);
+        return {};
+    }
+    lua_pushlstring(m_L, canonicalName.data(), canonicalName.size());
+    lua_pushnil(m_L);
+    lua_rawset(m_L, -3);
+    // ".lua" 확장자를 뗀 모듈 이름으로도 캐시될 수 있으므로 함께 정리
+    if (canonicalName.ends_with(".lua")) {
+        const std::string_view stem = canonicalName.substr(0, canonicalName.size() - 4);
+        lua_pushlstring(m_L, stem.data(), stem.size());
+        lua_pushnil(m_L);
+        lua_rawset(m_L, -3);
+    }
+    lua_pop(m_L, 1);
+    return {};
+}
+
+Result<> LuaContext::resetDeterministicState(u64 seed) {
+    if (m_L == nullptr) {
+        return makeError(ErrorCode::InvalidState, "Lua state is not open");
+    }
+    m_seed = seed;
+    lua_getglobal(m_L, LUA_MATHLIBNAME);
+    if (lua_istable(m_L, -1)) {
+        lua_getfield(m_L, -1, "randomseed");
+        if (lua_isfunction(m_L, -1)) {
+            lua_pushinteger(m_L, static_cast<lua_Integer>(seed & 0x7FFFFFFFFFFFFFFFull));
+            if (lua_pcall(m_L, 1, 0, 0) != LUA_OK) {
+                Error e = makeLuaError(m_L, LUA_ERRRUN);
+                lua_pop(m_L, 1);
+                return std::unexpected(std::move(e));
+            }
+        } else {
+            lua_pop(m_L, 1);
+        }
+    }
+    lua_pop(m_L, 1);
+    return {};
+}
+
+namespace {
+
+bool isBuiltinGlobalKey(std::string_view k) noexcept {
+    static const std::unordered_set<std::string_view> kBuiltins{
+        "_G",       "_VERSION", "assert",       "collectgarbage", "coroutine", "debug",    "dofile",
+        "error",    "getmetatable", "io",       "ipairs",         "load",      "loadfile", "math",
+        "next",     "os",       "package",      "pairs",          "pcall",     "print",    "rawequal",
+        "rawget",   "rawlen",   "rawset",       "require",        "select",    "semantoryta",
+        "setmetatable", "string", "table",      "tonumber",       "tostring",  "type",     "utf8",
+        "warn",     "xpcall",
+    };
+    return kBuiltins.contains(k);
+}
+
+// Lua 5.4 바이트코드 헤더 · 청크 구조 사전 검증
+Result<> validateLuaBytecodeImpl(std::string_view bytes) {
+    constexpr usize kMaxBytecodeBytes = 32u * 1024u * 1024u;
+    if (bytes.size() < 29) {
+        return makeError(ErrorCode::IntegrityError, "Lua bytecode is truncated (header < 29 bytes)");
+    }
+    if (bytes.size() > kMaxBytecodeBytes) {
+        return makeError(ErrorCode::LimitExceeded, "Lua bytecode exceeds maximum size (32 MiB)");
+    }
+    if (bytes.substr(0, 4) != std::string_view("\x1bLua", 4)) {
+        return makeError(ErrorCode::IntegrityError, "invalid Lua bytecode signature");
+    }
+    const u8 version = static_cast<u8>(bytes[4]);
+    if (version != 0x54) {
+        return makeError(ErrorCode::VersionMismatch,
+                         std::format("incompatible Lua bytecode version 0x{:02x} (expected 0x54 for Lua 5.4)", version));
+    }
+    if (static_cast<u8>(bytes[5]) != 0x00) {
+        return makeError(ErrorCode::VersionMismatch, "unsupported Lua bytecode format (expected official format 0)");
+    }
+    if (bytes.substr(6, 6) != std::string_view("\x19\x93\r\n\x1a\n", 6)) {
+        return makeError(ErrorCode::IntegrityError, "corrupted Lua bytecode LUAC_DATA header");
+    }
+    const u8 instSize = static_cast<u8>(bytes[12]);
+    const u8 intSize = static_cast<u8>(bytes[13]);
+    const u8 numSize = static_cast<u8>(bytes[14]);
+    if (instSize != 4 || intSize != static_cast<u8>(sizeof(lua_Integer)) ||
+        numSize != static_cast<u8>(sizeof(lua_Number))) {
+        return makeError(ErrorCode::VersionMismatch,
+                         std::format("incompatible Lua bytecode word sizes (inst={}, int={}, num={})", instSize,
+                                     intSize, numSize));
+    }
+    lua_Integer checkInt = 0;
+    std::memcpy(&checkInt, bytes.data() + 15, sizeof(lua_Integer));
+    if (checkInt != 0x5678) {
+        return makeError(ErrorCode::IntegrityError, "Lua bytecode endianness / integer check failed");
+    }
+    lua_Number checkNum = 0;
+    std::memcpy(&checkNum, bytes.data() + 15 + sizeof(lua_Integer), sizeof(lua_Number));
+    if (checkNum != static_cast<lua_Number>(370.5)) {
+        return makeError(ErrorCode::IntegrityError, "Lua bytecode floating-point format check failed");
+    }
+    // 격리된 임시 Lua 상태에서 청크 파싱 검증 (실행하지 않는다)
+    lua_State* L = luaL_newstate();
+    if (L == nullptr) {
+        return makeError(ErrorCode::MemoryLimitExceeded, "cannot allocate temporary Lua state for bytecode validation");
+    }
+    const int rc = luaL_loadbufferx(L, bytes.data(), bytes.size(), "=validate", "b");
+    if (rc != LUA_OK) {
+        const char* msg = lua_tostring(L, -1);
+        std::string errMsg = msg != nullptr ? msg : "malformed Lua bytecode";
+        lua_close(L);
+        return makeError(ErrorCode::IntegrityError, std::move(errMsg));
+    }
+    lua_close(L);
+    return {};
+}
+
+Result<std::string> disassembleLuaBytecodeImpl(std::string_view bytes) {
+    if (auto vr = validateLuaBytecodeImpl(bytes); !vr) {
+        return std::unexpected(vr.error());
+    }
+    lua_State* L = luaL_newstate();
+    if (L == nullptr) {
+        return makeError(ErrorCode::MemoryLimitExceeded, "cannot allocate temporary Lua state for disassembler");
+    }
+    if (luaL_loadbufferx(L, bytes.data(), bytes.size(), "=disasm", "b") != LUA_OK) {
+        const char* msg = lua_tostring(L, -1);
+        std::string errMsg = msg != nullptr ? msg : "malformed Lua bytecode";
+        lua_close(L);
+        return makeError(ErrorCode::IntegrityError, std::move(errMsg));
+    }
+    lua_Debug ar{};
+    lua_pushvalue(L, -1);
+    lua_getinfo(L, ">Su", &ar);
+    std::string out = std::format("; Lua 5.4 bytecode ({} bytes)\n", bytes.size());
+    out += std::format("; source={} lines={}-{} params={} vararg={} upvalues={}\n",
+                       ar.short_src, ar.linedefined, ar.lastlinedefined, static_cast<int>(ar.nparams),
+                       ar.isvararg != 0 ? "true" : "false", static_cast<int>(ar.nups));
+    for (int i = 1; i <= ar.nups; ++i) {
+        const char* name = lua_getupvalue(L, -1, i);
+        if (name != nullptr) {
+            out += std::format("  upvalue[{}] = {}\n", i - 1, name[0] != '\0' ? name : "<anon>");
+            lua_pop(L, 1);
+        }
+    }
+    lua_close(L);
+    return out;
+}
+
+} // namespace
+
+Result<std::string> LuaContext::saveSnapshot() {
+    if (m_L == nullptr) {
+        return makeError(ErrorCode::InvalidState, "Lua state is not open");
+    }
+    if (m_entryDepth != 0) {
+        return makeError(ErrorCode::InvalidState, "cannot save snapshot while executing");
+    }
+    const int top = lua_gettop(m_L);
+    Value::Map globals;
+    lua_pushglobaltable(m_L);
+    lua_pushnil(m_L);
+    while (lua_next(m_L, -2) != 0) {
+        if (lua_type(m_L, -2) == LUA_TSTRING) {
+            size_t klen = 0;
+            const char* kstr = lua_tolstring(m_L, -2, &klen);
+            const std::string_view key(kstr, klen);
+            const int vtype = lua_type(m_L, -1);
+            if (!isBuiltinGlobalKey(key) &&
+                (vtype == LUA_TBOOLEAN || vtype == LUA_TNUMBER || vtype == LUA_TSTRING || vtype == LUA_TTABLE)) {
+                auto val = toValue(m_L, -1, false);
+                if (val) {
+                    globals.push_back(MapEntry{Value(std::string(key)), std::move(*val)});
+                }
+            }
+        }
+        lua_pop(m_L, 1);
+    }
+    lua_settop(m_L, top);
+    // 키 이름 순으로 정렬하여 결정론적 직렬화를 보장한다
+    std::sort(globals.begin(), globals.end(), [](const MapEntry& a, const MapEntry& b) {
+        return a.key.toStringView().value_or("") < b.key.toStringView().value_or("");
+    });
+    Value::Map root;
+    root.push_back(MapEntry{Value("format"), Value(std::string("semantoryta.lua.snapshot.v1"))});
+    root.push_back(MapEntry{Value("seed"), Value(m_seed)});
+    root.push_back(MapEntry{Value("time"), Value(m_deterministicTime)});
+    root.push_back(MapEntry{Value("globals"), Value::map(std::move(globals))});
+    auto encoded = encodeValue(Value::map(std::move(root)));
+    if (!encoded) {
+        return std::unexpected(encoded.error());
+    }
+    return std::string(reinterpret_cast<const char*>(encoded->data()), encoded->size());
+}
+
+Result<> LuaContext::restoreSnapshot(std::string_view blob) {
+    if (m_L == nullptr) {
+        return makeError(ErrorCode::InvalidState, "Lua state is not open");
+    }
+    if (m_entryDepth != 0) {
+        return makeError(ErrorCode::InvalidState, "cannot restore snapshot while executing");
+    }
+    std::span<const u8> span(reinterpret_cast<const u8*>(blob.data()), blob.size());
+    auto decoded = decodeValue(span);
+    if (!decoded) {
+        return std::unexpected(decoded.error());
+    }
+    const Value* fmt = decoded->get("format");
+    if (fmt == nullptr || fmt->toStringView().value_or("") != "semantoryta.lua.snapshot.v1") {
+        return makeError(ErrorCode::VersionMismatch, "invalid or incompatible Lua snapshot format");
+    }
+    if (const Value* seedVal = decoded->get("seed")) {
+        if (auto s = seedVal->toUInt64()) {
+            m_seed = *s;
+            if (m_host.policy().deterministic) {
+                (void)resetDeterministicState(*s);
+            }
+        }
+    }
+    if (const Value* timeVal = decoded->get("time")) {
+        if (auto t = timeVal->toDouble()) {
+            m_deterministicTime = *t;
+        }
+    }
+    const Value* globals = decoded->get("globals");
+    if (globals == nullptr || !globals->isMap()) {
+        return makeError(ErrorCode::IntegrityError, "Lua snapshot missing globals map");
+    }
+    const int top = lua_gettop(m_L);
+    for (const MapEntry& entry : *globals->mapEntries()) {
+        auto key = entry.key.toStringView();
+        if (!key || isBuiltinGlobalKey(*key)) {
+            continue;
+        }
+        if (auto r = push(m_L, entry.value); !r) {
+            lua_settop(m_L, top);
+            return r;
+        }
+        lua_setglobal(m_L, std::string(*key).c_str());
+    }
+    lua_settop(m_L, top);
+    return {};
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 
 class LuaBackend final : public IScriptBackend {
 public:
@@ -2285,16 +2641,16 @@ public:
         m_info.extensions = {".lua"};
         m_info.license = "MIT (Lua.org, PUC-Rio)";
         m_info.description = "Reference Lua 5.4 interpreter compiled as C++; restricted stdlib, instruction/memory/"
-                             "time/depth limits, coroutines, debugging hooks";
+                             "time/depth limits, coroutines, snapshots, bytecode validation, debugging hooks";
         m_caps = BackendCapabilities{Capability::Interpreter,       Capability::Bytecode,
                                      Capability::GarbageCollection, Capability::Coroutine,
                                      Capability::Debugging,         Capability::InstructionLimit,
                                      Capability::MemoryLimit,       Capability::ExecutionInterrupt,
-                                     Capability::Deterministic,     Capability::NativeBinding,
-                                     Capability::ModuleImport,      Capability::HotReload,
-                                     Capability::Profiling,         Capability::SourceCompile,
-                                     Capability::ParallelContexts,  Capability::Instances,
-                                     Capability::StackDepthLimit};
+                                     Capability::StateSerialization, Capability::Deterministic,
+                                     Capability::NativeBinding,     Capability::ModuleImport,
+                                     Capability::HotReload,         Capability::Profiling,
+                                     Capability::SourceCompile,     Capability::ParallelContexts,
+                                     Capability::Instances,         Capability::StackDepthLimit};
     }
     [[nodiscard]] const BackendInfo& info() const noexcept override { return m_info; }
     [[nodiscard]] BackendCapabilities capabilities() const noexcept override { return m_caps; }
@@ -2304,6 +2660,10 @@ public:
             return std::unexpected(r.error());
         }
         return std::unique_ptr<IBackendContext>(std::move(ctx));
+    }
+    Result<> validateBytecode(std::string_view bytes) const override { return validateLuaBytecodeImpl(bytes); }
+    Result<std::string> disassembleBytecode(std::string_view bytes) const override {
+        return disassembleLuaBytecodeImpl(bytes);
     }
 
 private:

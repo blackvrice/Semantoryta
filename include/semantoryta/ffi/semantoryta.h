@@ -119,6 +119,7 @@ enum {
 /* --- 라이브러리 --------------------------------------------------------------------------------- */
 SEMANTORYTA_API uint32_t semantoryta_abi_version(void);
 SEMANTORYTA_API const char* semantoryta_version_string(void); /* 정적 문자열 */
+SEMANTORYTA_API void semantoryta_version_numbers(uint32_t* major, uint32_t* minor, uint32_t* patch);
 /* 이 스레드의 마지막 오류 메시지 (없으면 ""). 이 스레드에서 다음 semantoryta_ 호출이 실패할 때까지 유효 */
 SEMANTORYTA_API const char* semantoryta_last_error(void);
 SEMANTORYTA_API semantoryta_status semantoryta_last_error_code(void);
@@ -149,7 +150,36 @@ typedef struct semantoryta_runtime_statistics {
     uint64_t native_calls_denied;
     uint64_t cross_context_calls;
     uint64_t events_published;
+    uint64_t total_heap_bytes;
+    uint64_t peak_heap_bytes;
+    uint64_t total_allocations;
+    uint64_t total_deallocations;
+    uint64_t total_failed_allocations;
+    uint64_t total_gc_runs;
+    uint64_t total_gc_time_ns;
 } semantoryta_runtime_statistics;
+
+typedef struct semantoryta_memory_stats {
+    uint32_t struct_size;
+    uint64_t heap_bytes;
+    uint64_t peak_heap_bytes;
+    uint64_t limit_bytes;
+    uint64_t allocations;
+    uint64_t deallocations;
+    uint64_t failed_allocations;
+    uint64_t gc_runs;
+    uint64_t gc_time_ns;
+} semantoryta_memory_stats;
+
+typedef struct semantoryta_execution_stats {
+    uint32_t struct_size;
+    uint64_t calls;
+    uint64_t instructions;
+    uint64_t last_instructions;
+    uint64_t errors;
+    uint64_t interrupts;
+    uint64_t limit_violations;
+} semantoryta_execution_stats;
 
 SEMANTORYTA_API semantoryta_status semantoryta_runtime_create(const semantoryta_runtime_config* config,
                                                               semantoryta_runtime** out);
@@ -170,6 +200,9 @@ SEMANTORYTA_API semantoryta_status semantoryta_backend_get_capabilities(semantor
                                                                         uint64_t* out_bits);
 /* 네이티브 백엔드 플러그인 (semantoryta_plugin.h) 을 불러와 등록. 신뢰된 코드만 — 스크립트 입력으로 경로를 정하지 말 것 */
 SEMANTORYTA_API semantoryta_status semantoryta_backend_register_plugin(semantoryta_runtime* runtime, const char* library_path);
+/* 외부 바이트코드 사전 검증 (실행하지 않는다) */
+SEMANTORYTA_API semantoryta_status semantoryta_backend_validate_bytecode(semantoryta_runtime* runtime, const char* backend,
+                                                                         const uint8_t* data, size_t length);
 
 /* --- 네이티브 함수 등록 (첫 컨텍스트를 만들기 전에) ------------------------------------------------ */
 /* 성공 = SEMANTORYTA_OK 와 *result (NULL 이면 Null 반환. 넘긴 값의 소유권은 라이브러리로). 실패 = 상태 코드 (+ semantoryta_set_error) */
@@ -208,6 +241,14 @@ SEMANTORYTA_API semantoryta_status semantoryta_context_create_simple(semantoryta
                                                                      semantoryta_context** out);
 SEMANTORYTA_API void semantoryta_context_destroy(semantoryta_context* context); /* NULL 허용 */
 SEMANTORYTA_API void semantoryta_context_interrupt(semantoryta_context* context);
+SEMANTORYTA_API semantoryta_status semantoryta_context_collect_garbage(semantoryta_context* context);
+SEMANTORYTA_API semantoryta_status semantoryta_context_pause(semantoryta_context* context);
+SEMANTORYTA_API semantoryta_status semantoryta_context_resume(semantoryta_context* context);
+SEMANTORYTA_API semantoryta_status semantoryta_context_reset(semantoryta_context* context);
+SEMANTORYTA_API semantoryta_status semantoryta_context_get_memory_stats(semantoryta_context* context,
+                                                                        semantoryta_memory_stats* out);
+SEMANTORYTA_API semantoryta_status semantoryta_context_get_execution_stats(semantoryta_context* context,
+                                                                           semantoryta_execution_stats* out);
 
 /* --- 스크립트 ----------------------------------------------------------------------------------- */
 SEMANTORYTA_API semantoryta_status semantoryta_script_load(semantoryta_context* context, const char* name, const char* code,

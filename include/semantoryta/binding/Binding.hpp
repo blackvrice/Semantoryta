@@ -441,6 +441,14 @@ struct IsResult<std::expected<T, Error>> : std::true_type {
     using ValueT = T;
 };
 
+template <class T>
+struct IsValueSpan : std::false_type {};
+template <class T>
+    requires ValueLike<T>
+struct IsValueSpan<std::span<const T>> : std::true_type {
+    using Element = T;
+};
+
 template <class>
 inline constexpr bool kAlwaysFalse = false;
 
@@ -490,13 +498,15 @@ Result<Value> objectResult(std::shared_ptr<T> obj, CallContext& c) {
                                 cls != nullptr ? cls->finalizer : nullptr));
 }
 
-enum class ArgKind { Value, ObjectPtr, ObjectRef, ObjectShared };
+enum class ArgKind { Value, Span, ObjectPtr, ObjectRef, ObjectShared };
 
 template <class P>
 constexpr ArgKind argKind() {
     using D = std::remove_cvref_t<P>;
     if constexpr (ValueLike<D>) {
         return ArgKind::Value;
+    } else if constexpr (IsValueSpan<D>::value) {
+        return ArgKind::Span;
     } else if constexpr (std::is_pointer_v<D> && std::is_class_v<std::remove_pointer_t<D>>) {
         return ArgKind::ObjectPtr;
     } else if constexpr (IsSharedPtr<D>::value) {
@@ -514,6 +524,10 @@ struct ArgElement {
     using type = D;
 };
 template <class D>
+struct ArgElement<D, ArgKind::Span> {
+    using type = typename IsValueSpan<D>::Element;
+};
+template <class D>
 struct ArgElement<D, ArgKind::ObjectPtr> {
     using type = std::remove_pointer_t<D>;
 };
@@ -526,13 +540,17 @@ template <class P>
 struct ArgConv {
     using D = std::remove_cvref_t<P>;
     static constexpr ArgKind kKind = argKind<P>();
-    // 저장: 값 = D, 객체 = shared_ptr<요소> (호출 동안 객체를 붙잡는다)
+    // 저장: 값 = D, Span = vector<Element> (호출 동안 수명 보장), 객체 = shared_ptr<요소>
     using Element = typename ArgElement<D, kKind>::type;
-    using Storage = std::conditional_t<kKind == ArgKind::Value, D, std::shared_ptr<Element>>;
+    using Storage = std::conditional_t<kKind == ArgKind::Value, D,
+                                       std::conditional_t<kKind == ArgKind::Span, std::vector<Element>,
+                                                          std::shared_ptr<Element>>>;
 
     static Result<Storage> get(const Value& v, CallContext& c) {
         if constexpr (kKind == ArgKind::Value) {
             return ValueTraits<D>::fromValue(v, c);
+        } else if constexpr (kKind == ArgKind::Span) {
+            return ValueTraits<std::vector<Element>>::fromValue(v, c);
         } else if constexpr (kKind == ArgKind::ObjectPtr) {
             if (v.isNull()) {
                 return Storage{}; // nullptr 허용 (포인터 인자)
@@ -549,6 +567,8 @@ struct ArgConv {
             } else {
                 return static_cast<D&&>(s);
             }
+        } else if constexpr (kKind == ArgKind::Span) {
+            return std::span<const Element>(s.data(), s.size());
         } else if constexpr (kKind == ArgKind::ObjectPtr) {
             return static_cast<D>(s.get());
         } else if constexpr (kKind == ArgKind::ObjectShared) {
@@ -566,6 +586,8 @@ template <class P>
 std::string ArgConv<P>::typeName(const BindingRegistry* r) {
     if constexpr (kKind == ArgKind::Value) {
         return ValueTraits<D>::typeName(r);
+    } else if constexpr (kKind == ArgKind::Span) {
+        return "Array<" + ValueTraits<Element>::typeName(r) + ">";
     } else {
         std::string n = "Object<" + classTypeName(r, std::type_index(typeid(std::remove_cv_t<Element>))) + ">";
         return kKind == ArgKind::ObjectPtr ? "Optional<" + n + ">" : n;
@@ -974,6 +996,10 @@ private:
 
     template <class G, class S>
     ClassBuilder& addProperty(std::string name, G getter, S setter, FunctionOptions o) {
+        if (m_cls->findProperty(name) != nullptr) {
+            m_reg.recordError("class '" + m_cls->name + "': duplicate property '" + name + "'");
+            return *this;
+        }
         PropertyBinding prop;
         prop.name = name;
         prop.doc = o.doc;

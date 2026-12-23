@@ -1060,6 +1060,36 @@ public:
     Result<std::unique_ptr<IBackendContext>> createContext(IHostBridge& host) override {
         return std::unique_ptr<IBackendContext>(std::make_unique<SbsContext>(host));
     }
+    Result<> validateBytecode(std::string_view bytes) const override {
+        if (bytes.empty()) {
+            return std::unexpected(err(ErrorCode::IntegrityError, "empty SandboxScript bytecode"));
+        }
+        std::span<const u8> span(reinterpret_cast<const u8*>(bytes.data()), bytes.size());
+        auto mod = bc::loadModule(span);
+        if (!mod) {
+            const auto& e = mod.error();
+            ErrorCode code = ErrorCode::IntegrityError;
+            if (e.code == sbs::ErrorCode::VersionMismatch) {
+                code = ErrorCode::VersionMismatch;
+            }
+            return std::unexpected(err(code, e.message));
+        }
+        return {};
+    }
+    Result<std::string> disassembleBytecode(std::string_view bytes) const override {
+        if (bytes.empty()) {
+            return std::unexpected(err(ErrorCode::IntegrityError, "empty SandboxScript bytecode"));
+        }
+        std::span<const u8> span(reinterpret_cast<const u8*>(bytes.data()), bytes.size());
+        auto mod = bc::loadModule(span);
+        if (!mod) {
+            const auto& e = mod.error();
+            ErrorCode code = e.code == sbs::ErrorCode::VersionMismatch ? ErrorCode::VersionMismatch
+                                                                       : ErrorCode::IntegrityError;
+            return std::unexpected(err(code, e.message));
+        }
+        return bc::disassemble(*mod);
+    }
 
 private:
     BackendInfo m_info;

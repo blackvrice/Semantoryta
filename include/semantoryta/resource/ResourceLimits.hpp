@@ -13,11 +13,23 @@
 // 스레드 안전: ResourceLimits 는 값. ResourceTracker 는 원자 계수기 — 여러 스레드가 동시에 써도 된다.
 
 #include <atomic>
+#include <memory>
 #include <string_view>
 
 #include <semantoryta/core/Error.hpp>
 
 namespace semantoryta {
+
+// 실행 취소 토큰 — 어느 스레드에서나 cancel() 가능. Context 및 Scheduler 작업과 공유한다.
+class CancellationToken {
+public:
+    CancellationToken() : m_flag(std::make_shared<std::atomic<bool>>(false)) {}
+    void cancel() const noexcept { m_flag->store(true, std::memory_order_release); }
+    [[nodiscard]] bool cancelled() const noexcept { return m_flag->load(std::memory_order_acquire); }
+
+private:
+    std::shared_ptr<std::atomic<bool>> m_flag;
+};
 
 struct ResourceLimits {
     u64 instructions = 0;      // 호출 하나 (execute · invoke · resume) 의 명령 수 (백엔드 단위 — Lua VM 명령 등)

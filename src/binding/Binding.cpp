@@ -546,6 +546,12 @@ ModuleBuilder& ModuleBuilder::rawFunction(std::string name, NativeCallback cb, F
 
 ModuleBuilder& ModuleBuilder::constant(std::string name, Value v, std::string doc) {
     if (m_module != nullptr) {
+        for (const ConstantBinding& c : m_module->constants) {
+            if (c.name == name) {
+                m_reg.recordError(std::format("module '{}': duplicate constant '{}'", m_module->name, name));
+                return *this;
+            }
+        }
         m_module->constants.push_back(ConstantBinding{std::move(name), std::move(v), std::move(doc)});
     }
     return *this;

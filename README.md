@@ -4,7 +4,7 @@
 공통 인터페이스 (`IScriptBackend`) 뒤에 두고 컨텍스트 · 권한 · 자원 한도 · 생명주기 · 스케줄링 · 바인딩 · 핫 리로드 ·
 디버깅 · 격리를 관리한다.
 
-> 상태: **0.1.0 (개발 중)**. Windows x64 (MSVC 19.44) 에서만 빌드 · 시험했다. Linux · macOS 코드는 있지만 아직 검증하지 않았다.
+> 상태: **0.3.0**. Windows x64 (MSVC 19.44, Debug · Release) 에서 빌드 · 시험 · 패키지 · 외부 소비자 검증 완료. Linux · macOS · ARM64 코드는 CI 정의만 있으며 미검증이다.
 > 신뢰되지 않은 스크립트의 공개 실행은 보안 검증이 끝나기 전까지 권장하지 않는다 — [docs/SECURITY.md](docs/SECURITY.md).
 > 기능별 실제 상태는 [docs/STATUS.md](docs/STATUS.md).
 
@@ -37,7 +37,7 @@ auto r = ctx.run(ScriptSource::text("mod.lua", "return require('math').add(1, 2)
 ```
 
 ```cmake
-find_package(Semantoryta 0.1 CONFIG REQUIRED)
+find_package(Semantoryta 0.3 CONFIG REQUIRED)
 target_link_libraries(app PRIVATE Semantoryta::Semantoryta)   # 또는 Semantoryta::Runtime + Semantoryta::BackendLua
 ```
 
@@ -66,5 +66,6 @@ cmake -DPRESET=windows-msvc -P tools/package.cmake      # out/packages/*.zip + .
 - [docs/CLI.md](docs/CLI.md): `semantoryta` 명령줄
 - [docs/NOVA_INTEGRATION.md](docs/NOVA_INTEGRATION.md): Nova 연동 · Nova 쪽 요구 사항
 - [docs/SANDBOX_MIGRATION.md](docs/SANDBOX_MIGRATION.md): Sandbox 스크립트 시스템 분석 · 이전 계획
-- [docs/BENCHMARKS.md](docs/BENCHMARKS.md): 실측 결과
+- [docs/BENCHMARKS.md](docs/BENCHMARKS.md): 변경 전후 실측 결과
+- [docs/MIGRATION.md](docs/MIGRATION.md): v0.1.0 → v0.3.0 마이그레이션 가이드
 - [docs/STATUS.md](docs/STATUS.md): 최종 보고서 (기능별 상태)

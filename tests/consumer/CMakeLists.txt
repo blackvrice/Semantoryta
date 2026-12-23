@@ -8,7 +8,7 @@ find_path(_sm_cmake_dir SemantorytaConfig.cmake PATH_SUFFIXES lib/cmake/Semantor
 include("${_sm_cmake_dir}/AxiontelaDependency.cmake")
 axiontela_dependency(MODE PACKAGE LOCKFILE "${_sm_cmake_dir}/axiontela.lock.json")
 
-find_package(Semantoryta 0.1 CONFIG REQUIRED COMPONENTS Lua)
+find_package(Semantoryta 0.3 CONFIG REQUIRED COMPONENTS Lua)
 message(STATUS "Semantoryta ${Semantoryta_VERSION} backends: ${Semantoryta_BACKENDS}")
 
 add_executable(consumer main.cpp)

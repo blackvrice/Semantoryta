@@ -53,6 +53,13 @@ struct RuntimeStats {
     u64 nativeCallsDenied = 0;
     u64 crossContextCalls = 0;
     u64 eventsPublished = 0;
+    u64 totalHeapBytes = 0;
+    u64 peakHeapBytes = 0;
+    u64 totalAllocations = 0;
+    u64 totalDeallocations = 0;
+    u64 totalFailedAllocations = 0;
+    u64 totalGcRuns = 0;
+    u64 totalGcTimeNs = 0;
     SchedulerStats scheduler;
 };
 

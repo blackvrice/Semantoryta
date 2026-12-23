@@ -35,7 +35,11 @@ class ResourceTracker;
 // 서버 · 클라이언트 실행 분리 (docs/SECURITY.md 7장). Client 컨텍스트는 permissions 에 무엇이 있든
 // server.authority 권한이 필요한 API 를 부를 수 없다.
 
+// 컨텍스트 실행 상태
+enum class ContextState : u8 { Created, Ready, Running, Paused, Closed };
+
 [[nodiscard]] std::string_view executionDomainName(ExecutionDomain d) noexcept;
+[[nodiscard]] std::string_view contextStateName(ContextState s) noexcept;
 
 struct ContextConfig {
     std::string name;
@@ -51,6 +55,8 @@ struct ContextConfig {
     bool debugging = false;     // Restricted 는 system.debug 권한도 필요
     bool exposeGlobalModule = true;
     LifecycleNames lifecycle = LifecycleNames::semantoryta();
+    CustomAllocator allocator;  // 사용자 정의 메모리 할당자 (선택)
+    GcPolicy gcPolicy;          // 가비지 컬렉션 정책 (선택)
 
     // 편의: 신뢰된 애플리케이션 코드 (모든 권한 · 한도 없음 · 모든 네이티브 모듈)
     [[nodiscard]] static ContextConfig trusted(std::string name, std::string backend);
@@ -123,9 +129,31 @@ public:
 
     void interrupt() noexcept;
     void collectGarbage();
+    Result<> setGcPolicy(const GcPolicy& policy);
+    Result<> gcStep(u32 stepKb = 64);
     [[nodiscard]] MemoryStats memoryStats() const;
     [[nodiscard]] ExecutionStats executionStats() const;
     Result<> attachDebugger(DebugSession* session);
+
+    // --- 실행 상태 제어 · 재사용 · 취소 ---
+    [[nodiscard]] ContextState state() const noexcept { return m_state; }
+    Result<> pause();
+    Result<> resumeExecution();
+    Result<> reset(); // 기존 스크립트 · 인스턴스 · 상태를 정리하고 동일 설정으로 재사용
+    void setCancellationToken(std::optional<CancellationToken> token);
+    void clearCancellationToken() noexcept { m_cancelToken.reset(); }
+    [[nodiscard]] bool isCancelled() const noexcept { return m_cancelToken && m_cancelToken->cancelled(); }
+
+    // --- 모듈 캐시 · 바이트코드 · 스냅샷 · 결정론 ---
+    Result<> clearModuleCache(std::string_view canonicalName = {});
+    Result<std::string> dumpBytecode(ScriptId script, bool stripDebugInfo = false);
+    Result<> validateBytecode(std::string_view bytes) const;
+    Result<std::string> disassembleBytecode(std::string_view bytes) const;
+    Result<std::string> saveSnapshot();
+    Result<> restoreSnapshot(std::string_view blob);
+    Result<> resetDeterministicState(u64 seed);
+    void setDeterministicTime(f64 seconds) noexcept;
+    [[nodiscard]] f64 deterministicTime() const noexcept { return m_deterministicTime; }
 
     // 지금 유효한 권한 (다른 컨텍스트에서 불린 동안은 교집합)
     [[nodiscard]] const PermissionSet& effectivePermissions() const noexcept;
@@ -164,6 +192,9 @@ private:
     std::map<InstanceId, std::shared_ptr<ScriptInstance>> m_instances;
     std::vector<SubscriptionId> m_subscriptions;
     std::vector<PermissionSet> m_permissionStack; // 다른 컨텍스트에서 불린 동안의 유효 권한
+    std::optional<CancellationToken> m_cancelToken;
+    f64 m_deterministicTime = 0.0;
+    ContextState m_state = ContextState::Created;
     bool m_closed = false;
 };
 

@@ -30,6 +30,39 @@ struct PermissionGuard {
 
 } // namespace
 
+std::string_view contextStateName(ContextState s) noexcept {
+    switch (s) {
+    case ContextState::Created:
+        return "created";
+    case ContextState::Ready:
+        return "ready";
+    case ContextState::Running:
+        return "running";
+    case ContextState::Paused:
+        return "paused";
+    case ContextState::Closed:
+        return "closed";
+    }
+    return "?";
+}
+
+struct RunningStateGuard {
+    ContextState& state;
+    ContextState prev;
+    explicit RunningStateGuard(ContextState& s) noexcept : state(s), prev(s) {
+        if (state == ContextState::Ready) {
+            state = ContextState::Running;
+        }
+    }
+    ~RunningStateGuard() {
+        if (state == ContextState::Running) {
+            state = prev == ContextState::Created ? ContextState::Ready : prev;
+        }
+    }
+    RunningStateGuard(const RunningStateGuard&) = delete;
+    RunningStateGuard& operator=(const RunningStateGuard&) = delete;
+};
+
 std::string_view executionDomainName(ExecutionDomain d) noexcept {
     switch (d) {
     case ExecutionDomain::Any:
@@ -78,6 +111,8 @@ Context::Context(Runtime& runtime, ContextId id, ContextConfig config, IScriptBa
     m_policy.allowBytecode = m_config.allowBytecode;
     m_policy.debugging = m_config.debugging;
     m_policy.exposeGlobalModule = m_config.exposeGlobalModule;
+    m_policy.allocator = m_config.allocator;
+    m_policy.gcPolicy = m_config.gcPolicy;
     if (m_config.modules.extensions.empty()) {
         m_config.modules.extensions = backend.info().extensions;
     }
@@ -97,6 +132,11 @@ Result<> Context::open() {
         return std::unexpected(decorate(impl.error()));
     }
     m_impl = std::move(*impl);
+    m_closed = false;
+    m_state = ContextState::Ready;
+    if (m_config.gcPolicy.mode != GcMode::Auto && m_backend.capabilities().has(Capability::GarbageCollection)) {
+        (void)m_impl->applyGcPolicy(m_config.gcPolicy);
+    }
     return {};
 }
 
@@ -123,8 +163,10 @@ void Context::close() {
     m_subscriptions.clear();
     m_runtime.scheduler().removeContext(m_id);
     m_runtime.objects().destroyOwnedBy(m_id);
+    m_sources.clear();
     m_impl.reset();
     m_closed = true;
+    m_state = ContextState::Closed;
 }
 
 Error Context::decorate(Error e) const {
@@ -160,6 +202,11 @@ Result<ScriptId> Context::load(const ScriptSource& source) {
             return makeError(ErrorCode::PermissionDenied,
                              std::format("context '{}' does not accept bytecode (trusted contexts with allowBytecode only)",
                                          m_config.name));
+        }
+        // 외부 바이트코드는 실행 전 반드시 검증한다
+        auto vr = m_backend.validateBytecode(source.code);
+        if (!vr && vr.error().code != ErrorCode::Unsupported) {
+            return std::unexpected(decorate(vr.error()));
         }
     }
     if (m_config.modules.maxModuleBytes != 0 && source.code.size() > m_config.modules.maxModuleBytes) {
@@ -201,9 +248,16 @@ Result<Value> Context::execute(ScriptId script) {
     if (m_closed || !m_impl) {
         return makeError(ErrorCode::InvalidState, "context is closed");
     }
+    if (m_state == ContextState::Paused) {
+        return makeError(ErrorCode::InvalidState, std::format("context '{}' is paused", m_config.name));
+    }
+    if (isCancelled()) {
+        return makeError(ErrorCode::Cancelled, std::format("context '{}' execution cancelled", m_config.name));
+    }
     auto it = m_sources.find(script);
     Profiler::Scope scope(profiler(), it != m_sources.end() ? std::string_view(it->second.name) : "<script>",
                           ProfileCategory::ScriptFunction);
+    RunningStateGuard guard(m_state);
     auto r = m_impl->execute(script);
     if (!r) {
         return std::unexpected(decorate(r.error()));
@@ -262,10 +316,17 @@ Result<Value> Context::invoke(const FunctionRef& fn, std::span<const Value> args
     if (m_closed || !m_impl) {
         return makeError(ErrorCode::InvalidState, "context is closed");
     }
+    if (m_state == ContextState::Paused) {
+        return makeError(ErrorCode::InvalidState, std::format("context '{}' is paused", m_config.name));
+    }
+    if (isCancelled()) {
+        return makeError(ErrorCode::Cancelled, std::format("context '{}' execution cancelled", m_config.name));
+    }
     if (fn.context != m_id) {
         // 다른 컨텍스트의 함수 — 호스트가 부르는 것으로 (권한 교집합 = 대상 권한)
         return m_runtime.callFunction(nullptr, fn, args);
     }
+    RunningStateGuard guard(m_state);
     auto r = m_impl->invoke(fn, args);
     if (!r) {
         return std::unexpected(decorate(r.error()));
@@ -468,6 +529,8 @@ Result<ReloadReport> Context::reload(ScriptId script, const ScriptSource& newSou
     (void)m_impl->unload(script);
     m_sources.erase(script);
     m_sources[*newId] = newSource;
+    // 리로드된 스크립트와 연결된 모듈 캐시가 있으면 무효화하여 의존 모듈도 새 정의를 보게 한다
+    (void)m_impl->clearModuleCache(newSource.name);
     rep.newScript = *newId;
     return rep;
 }
@@ -497,6 +560,13 @@ Result<CoroutineStep> Context::resume(CoroutineId co, std::span<const Value> arg
     if (m_closed || !m_impl) {
         return makeError(ErrorCode::InvalidState, "context is closed");
     }
+    if (m_state == ContextState::Paused) {
+        return makeError(ErrorCode::InvalidState, std::format("context '{}' is paused", m_config.name));
+    }
+    if (isCancelled()) {
+        return makeError(ErrorCode::Cancelled, std::format("context '{}' execution cancelled", m_config.name));
+    }
+    RunningStateGuard guard(m_state);
     auto r = m_impl->resumeCoroutine(co, args);
     if (!r) {
         return std::unexpected(decorate(r.error()));
@@ -523,12 +593,178 @@ void Context::collectGarbage() {
     }
 }
 
+Result<> Context::setGcPolicy(const GcPolicy& policy) {
+    if (m_closed || !m_impl) {
+        return makeError(ErrorCode::InvalidState, "context is closed");
+    }
+    if (!m_backend.capabilities().has(Capability::GarbageCollection)) {
+        return unsupported(m_backend.info().name, "gc policy");
+    }
+    auto r = m_impl->applyGcPolicy(policy);
+    if (!r) {
+        return std::unexpected(decorate(r.error()));
+    }
+    m_config.gcPolicy = policy;
+    m_policy.gcPolicy = policy;
+    return {};
+}
+
+Result<> Context::gcStep(u32 stepKb) {
+    if (m_closed || !m_impl) {
+        return makeError(ErrorCode::InvalidState, "context is closed");
+    }
+    if (!m_backend.capabilities().has(Capability::GarbageCollection)) {
+        return unsupported(m_backend.info().name, "incremental gc");
+    }
+    auto r = m_impl->gcStep(stepKb);
+    if (!r) {
+        return std::unexpected(decorate(r.error()));
+    }
+    return {};
+}
+
 MemoryStats Context::memoryStats() const {
     return m_impl ? m_impl->memoryStats() : MemoryStats{};
 }
 
 ExecutionStats Context::executionStats() const {
     return m_impl ? m_impl->executionStats() : ExecutionStats{};
+}
+
+Result<> Context::pause() {
+    if (m_closed || !m_impl) {
+        return makeError(ErrorCode::InvalidState, "context is closed");
+    }
+    if (m_state == ContextState::Paused) {
+        return {};
+    }
+    m_state = ContextState::Paused;
+    return {};
+}
+
+Result<> Context::resumeExecution() {
+    if (m_closed || !m_impl) {
+        return makeError(ErrorCode::InvalidState, "context is closed");
+    }
+    if (m_state == ContextState::Paused) {
+        m_state = ContextState::Ready;
+    }
+    return {};
+}
+
+Result<> Context::reset() {
+    if (!m_runtime.onOwnerThread()) {
+        return makeError(ErrorCode::InvalidState, "reset must be called on the runtime owner thread");
+    }
+    if (m_state == ContextState::Running) {
+        return makeError(ErrorCode::InvalidState, "cannot reset context while executing");
+    }
+    close();
+    m_resources = std::make_unique<ResourceTracker>(m_config.limits);
+    m_resolver = std::make_unique<ModuleResolver>(m_config.modules);
+    m_cancelToken.reset();
+    m_deterministicTime = 0.0;
+    return open();
+}
+
+void Context::setCancellationToken(std::optional<CancellationToken> token) {
+    m_cancelToken = std::move(token);
+    if (m_cancelToken && m_cancelToken->cancelled()) {
+        interrupt();
+    }
+}
+
+Result<> Context::clearModuleCache(std::string_view canonicalName) {
+    if (m_closed || !m_impl) {
+        return makeError(ErrorCode::InvalidState, "context is closed");
+    }
+    auto r = m_impl->clearModuleCache(canonicalName);
+    if (!r) {
+        return std::unexpected(decorate(r.error()));
+    }
+    return {};
+}
+
+Result<std::string> Context::dumpBytecode(ScriptId script, bool stripDebugInfo) {
+    if (m_closed || !m_impl) {
+        return makeError(ErrorCode::InvalidState, "context is closed");
+    }
+    if (!m_backend.capabilities().has(Capability::Bytecode)) {
+        return unsupported(m_backend.info().name, "bytecode");
+    }
+    auto r = m_impl->dumpBytecode(script, stripDebugInfo);
+    if (!r) {
+        return std::unexpected(decorate(r.error()));
+    }
+    return r;
+}
+
+Result<> Context::validateBytecode(std::string_view bytes) const {
+    auto r = m_backend.validateBytecode(bytes);
+    if (!r) {
+        return std::unexpected(decorate(r.error()));
+    }
+    return {};
+}
+
+Result<std::string> Context::disassembleBytecode(std::string_view bytes) const {
+    auto r = m_backend.disassembleBytecode(bytes);
+    if (!r) {
+        return std::unexpected(decorate(r.error()));
+    }
+    return r;
+}
+
+Result<std::string> Context::saveSnapshot() {
+    if (m_closed || !m_impl) {
+        return makeError(ErrorCode::InvalidState, "context is closed");
+    }
+    if (!m_backend.capabilities().has(Capability::StateSerialization)) {
+        return unsupported(m_backend.info().name, "state serialization");
+    }
+    auto r = m_impl->saveSnapshot();
+    if (!r) {
+        return std::unexpected(decorate(r.error()));
+    }
+    return r;
+}
+
+Result<> Context::restoreSnapshot(std::string_view blob) {
+    if (m_closed || !m_impl) {
+        return makeError(ErrorCode::InvalidState, "context is closed");
+    }
+    if (!m_backend.capabilities().has(Capability::StateSerialization)) {
+        return unsupported(m_backend.info().name, "state serialization");
+    }
+    auto r = m_impl->restoreSnapshot(blob);
+    if (!r) {
+        return std::unexpected(decorate(r.error()));
+    }
+    return {};
+}
+
+Result<> Context::resetDeterministicState(u64 seed) {
+    if (m_closed || !m_impl) {
+        return makeError(ErrorCode::InvalidState, "context is closed");
+    }
+    if (!m_config.deterministic) {
+        return makeError(ErrorCode::InvalidState,
+                         std::format("context '{}' is not in deterministic mode", m_config.name));
+    }
+    auto r = m_impl->resetDeterministicState(seed);
+    if (!r) {
+        return std::unexpected(decorate(r.error()));
+    }
+    m_config.seed = seed;
+    m_policy.seed = seed;
+    return {};
+}
+
+void Context::setDeterministicTime(f64 seconds) noexcept {
+    m_deterministicTime = seconds;
+    if (m_impl) {
+        m_impl->setDeterministicTime(seconds);
+    }
 }
 
 Result<> Context::attachDebugger(DebugSession* session) {

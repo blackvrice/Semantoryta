@@ -132,11 +132,37 @@ struct CoroutineStep {
 };
 
 struct MemoryStats {
-    u64 heapBytes = 0;     // 지금 사용
+    u64 heapBytes = 0;         // 지금 사용
     u64 peakHeapBytes = 0;
-    u64 limitBytes = 0;    // 0 = 없음
+    u64 limitBytes = 0;        // 0 = 없음
     u64 allocations = 0;
     u64 failedAllocations = 0; // 한도로 거절한 할당
+    u64 deallocations = 0;     // 해제 횟수
+    u64 gcRuns = 0;            // 명시적/추적된 GC 실행 횟수
+    u64 gcTimeNs = 0;          // 누적 GC 실행 시간 (나노초)
+};
+
+// 사용자 정의 메모리 할당자 (ptr == nullptr: 할당, newSize == 0: 해제, 그 외: 재할당)
+struct CustomAllocator {
+    void* (*reallocFn)(void* userData, void* ptr, usize oldSize, usize newSize) noexcept = nullptr;
+    void* userData = nullptr;
+
+    [[nodiscard]] explicit operator bool() const noexcept { return reallocFn != nullptr; }
+};
+
+// 가비지 컬렉션(GC) 정책
+enum class GcMode : u8 {
+    Auto,         // 백엔드 기본 자동 GC
+    Incremental,  // 점진적 GC (Incremental GC)
+    Generational, // 세대별 GC (Generational GC)
+    Manual,       // 자동 GC 중지 — collectGarbage()/gcStep() 으로만 수동 실행
+};
+
+struct GcPolicy {
+    GcMode mode = GcMode::Auto;
+    u32 pause = 200;          // GC 휴지 비율 (%) — Lua 기본 200
+    u32 stepMultiplier = 100; // GC 스텝 배율 (%) — Lua 기본 100
+    u32 stepSizeLog2 = 13;    // 스텝 크기 2^n 바이트 (기본 8 KiB)
 };
 
 struct ExecutionStats {
@@ -160,6 +186,8 @@ struct ContextPolicy {
     bool allowBytecode = false; // 바이너리 청크 로드 (Trusted 만 — Runtime 이 검사)
     bool debugging = false;    // 디버그 훅 허용 (프로덕션 Restricted 는 false)
     bool exposeGlobalModule = true; // 이름 없는 네이티브 모듈 ("") 의 항목을 전역으로
+    CustomAllocator allocator;      // 사용자 정의 할당자 (비어 있으면 기본 malloc/realloc/free)
+    GcPolicy gcPolicy;              // GC 정책
 };
 
 class IHostBridge {
@@ -230,6 +258,21 @@ public:
     virtual Result<> attachDebugger(DebugSession* session);
     // 바이트코드 (Capability::Bytecode) — 신뢰된 컨텍스트만
     virtual Result<std::string> dumpBytecode(ScriptId script, bool stripDebugInfo);
+
+    // GC 정책 적용 및 점진적 GC 1스텝 실행 (Capability::GarbageCollection)
+    virtual Result<> applyGcPolicy(const GcPolicy& policy);
+    virtual Result<> gcStep(u32 stepKb);
+
+    // 모듈 캐시 무효화 (canonicalName 이 비어 있으면 전체 캐시 비우기)
+    virtual Result<> clearModuleCache(std::string_view canonicalName);
+
+    // 실행 상태 스냅샷 저장 및 복원 (Capability::StateSerialization)
+    virtual Result<std::string> saveSnapshot();
+    virtual Result<> restoreSnapshot(std::string_view blob);
+
+    // 결정론적 실행 상태(난수 시드, 호스트 제공 시각) 제어 (Capability::Deterministic)
+    virtual Result<> resetDeterministicState(u64 seed);
+    virtual void setDeterministicTime(f64 seconds) noexcept;
 };
 
 class IScriptBackend {
@@ -242,6 +285,10 @@ public:
     virtual void shutdown() noexcept {}
     // host 는 컨텍스트보다 오래 산다 (Runtime 의 Context 가 둘 다 소유)
     virtual Result<std::unique_ptr<IBackendContext>> createContext(IHostBridge& host) = 0;
+
+    // 바이트코드 사전 검증 및 역어셈블 (실행 전 외부 바이트코드 안전성 검사)
+    virtual Result<> validateBytecode(std::string_view bytes) const;
+    virtual Result<std::string> disassembleBytecode(std::string_view bytes) const;
 };
 
 [[nodiscard]] std::unexpected<Error> unsupported(std::string_view backend, std::string_view feature);

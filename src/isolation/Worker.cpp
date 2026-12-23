@@ -18,11 +18,11 @@ struct WorkerProcess::Impl {
     std::condition_variable cv;
     std::deque<u8> buffer;
     bool eof = false;
-    std::jthread reader;
+    std::thread reader; // std::jthread 는 Apple libc++ 에 없다 — terminate() 가 합류한다
     u64 bytesReceived = 0;
 
     void startReader() {
-        reader = std::jthread([this](std::stop_token) {
+        reader = std::thread([this] {
             u8 chunk[16384];
             for (;;) {
                 const i64 n = proc->readSome(chunk, sizeof(chunk));

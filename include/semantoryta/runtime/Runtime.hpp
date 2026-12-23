@@ -138,7 +138,6 @@ private:
     std::atomic<u64> m_nativeDenied{0};
     std::atomic<u64> m_crossCalls{0};
     std::atomic<u64> m_eventsPublished{0};
-    SubscriptionId m_schedulerHook = 0;
 };
 
 } // namespace semantoryta

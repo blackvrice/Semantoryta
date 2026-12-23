@@ -6,6 +6,16 @@
 
 #include <axiontela/text/Utf8.hpp>
 
+#if !defined(__cpp_lib_to_chars)
+// Apple libc++ 에는 부동소수 from_chars 가 없다 → C 로케일에 묶은 strtod_l (Lexer.cpp 와 같은 방식)
+#include <cstdlib>
+#include <locale.h>
+#include <string>
+#if defined(__APPLE__)
+#include <xlocale.h>
+#endif
+#endif
+
 namespace semantoryta {
 
 namespace {
@@ -20,6 +30,19 @@ bool validUtf8(std::string_view s) noexcept {
         }
     }
     return true;
+}
+
+bool parseF64(const char* first, const char* last, f64& out) {
+#if defined(__cpp_lib_to_chars)
+    const auto [p, ec] = std::from_chars(first, last, out);
+    return ec == std::errc() && p == last;
+#else
+    static const locale_t cLocale = newlocale(LC_ALL_MASK, "C", locale_t{});
+    const std::string text(first, last);
+    char* end = nullptr;
+    out = strtod_l(text.c_str(), &end, cLocale);
+    return end == text.c_str() + text.size();
+#endif
 }
 } // namespace
 
@@ -290,8 +313,7 @@ private:
             }
         }
         f64 d = 0;
-        auto [p, ec] = std::from_chars(b, e, d);
-        if (ec != std::errc() || p != e || !std::isfinite(d)) {
+        if (!parseF64(b, e, d) || !std::isfinite(d)) {
             return fail("number out of range");
         }
         return Value(d);

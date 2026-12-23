@@ -247,7 +247,7 @@ void Scheduler::runDueTasks() {
         }
         if (t.options.timeout > 0.0 && m_time - t.started > t.options.timeout) {
             const Error e = Error{ErrorCode::ExecutionTimeout,
-                                  std::format("task '{}' timed out after {:.3f}s", t.options.name, t.options.timeout)};
+                                  std::format("task '{}' timed out after {:.3f}s", t.options.name, t.options.timeout), {}, {}, {}};
             finishTask(t, TaskState::TimedOut, &e);
             continue;
         }
@@ -486,13 +486,23 @@ Result<> Scheduler::runPhase(LifecycleEvent phase, f64 dt) {
                     runInstances(phase, dt, g, 0, g.size());
                 }
             };
-            std::vector<std::jthread> pool;
-            pool.reserve(threads - 1);
+            // std::jthread 는 Apple libc++ 에 없다 → 예외가 나도 합류하는 std::thread 묶음
+            struct JoiningPool {
+                std::vector<std::thread> threads;
+                ~JoiningPool() { join(); }
+                void join() {
+                    for (auto& t : threads) {
+                        t.join();
+                    }
+                    threads.clear();
+                }
+            } pool;
+            pool.threads.reserve(threads - 1);
             for (usize i = 1; i < threads; ++i) {
-                pool.emplace_back(work);
+                pool.threads.emplace_back(work);
             }
             work();
-            pool.clear(); // join
+            pool.join();
             return {};
         }
     }

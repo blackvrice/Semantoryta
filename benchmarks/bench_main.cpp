@@ -65,9 +65,10 @@ void bench(const char* name, int samples, int ops, const std::function<void()>& 
     for (double v : ns) {
         sum += v;
     }
-    auto pct = [&](double p) { return ns[std::min(ns.size() - 1, static_cast<size_t>(std::ceil(p * ns.size())) - 1)]; };
-    std::printf("%-48s %12.1f %12.1f %12.1f %12.1f %12.0f\n", name, sum / ns.size(), pct(0.50), pct(0.95), pct(0.99),
-                1e9 / (sum / ns.size()));
+    const double n = static_cast<double>(ns.size());
+    auto pct = [&](double p) { return ns[std::min(ns.size() - 1, static_cast<size_t>(std::ceil(p * n)) - 1)]; };
+    std::printf("%-48s %12.1f %12.1f %12.1f %12.1f %12.0f\n", name, sum / n, pct(0.50), pct(0.95), pct(0.99),
+                1e9 / (sum / n));
 }
 
 void check(bool ok, const char* what) {
@@ -161,14 +162,14 @@ export function fib(n: i32): i32 { if (n < 2) { return n } return fib(n - 1) + f
 )")).has_value(), "sbs script");
         auto sadd = sbs.function("add");
         const std::vector<Value> iargs{Value(1), Value(2)};
-        bench("native->sandboxscript call add(a,b)", 50, 2000, [&] { sink = sink + rt.callFunction(nullptr, *sadd, iargs)->toInt64().value(); });
-        bench("sandboxscript fib(20) (per run)", 20, 1, [&] { sink = sink + sbs.call("fib", std::vector<Value>{Value(20)})->toInt64().value(); });
+        bench("native->sandboxscript call add(a,b)", 50, 2000, [&] { sink = sink + static_cast<double>(rt.callFunction(nullptr, *sadd, iargs)->toInt64().value()); });
+        bench("sandboxscript fib(20) (per run)", 20, 1, [&] { sink = sink + static_cast<double>(sbs.call("fib", std::vector<Value>{Value(20)})->toInt64().value()); });
         // 교차 언어: Lua 컨텍스트가 호출자 (권한 교집합 검사 포함)
         ContextConfig xcfg = ContextConfig::restricted("caller", "lua");
         (void)xcfg.permissions.allow("context.call");
         auto caller = rt.createContext(xcfg);
         bench("cross-context call lua-caller -> sandboxscript add", 50, 2000,
-              [&] { sink = sink + rt.callFunction(*caller, *sadd, iargs)->toInt64().value(); });
+              [&] { sink = sink + static_cast<double>(rt.callFunction(*caller, *sadd, iargs)->toInt64().value()); });
     }
 }
 

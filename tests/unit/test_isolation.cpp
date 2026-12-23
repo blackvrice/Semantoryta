@@ -103,7 +103,8 @@ TEST_CASE("isolation: process memory limit terminates a worker that exceeds it")
     c.scriptLimits.instructions = u64{1} << 40;
     c.scriptLimits.wallTimeMs = 60000;
     c.process.memoryBytes = u64{64} << 20;
-    c.process.requestTimeoutMs = 30000;
+    c.process.requestTimeoutMs = 60000;
+    c.process.startupTimeoutMs = 60000; // ASan worker 는 작은 메모리 한도 아래에서 느리게 뜬다
     auto w = WorkerProcess::spawn(c);
     REQUIRE_MESSAGE(w.has_value(), w.error().describe());
     auto r = (*w)->run("big.lua", "local t = {} for i = 1, 1e8 do t[i] = string.rep('y', 100) .. i end return #t");

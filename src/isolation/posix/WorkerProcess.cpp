@@ -29,6 +29,20 @@ constexpr int kSendFlags = MSG_NOSIGNAL;
 constexpr int kSendFlags = 0;
 #endif
 
+// ASan · TSan 은 수 TB 의 섀도 주소 공간을 예약한다 → RLIMIT_AS 를 걸면 worker 가 시작도 못 한다. 계측 빌드에서만 뺀다
+// (worker 는 호스트와 같은 옵션으로 빌드된다). 스크립트 메모리 한도 (백엔드) 는 그대로 걸린다.
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+constexpr bool kLimitAddressSpace = false;
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+constexpr bool kLimitAddressSpace = false;
+#else
+constexpr bool kLimitAddressSpace = true;
+#endif
+#else
+constexpr bool kLimitAddressSpace = true;
+#endif
+
 class PosixProcess final : public ProcessHandle {
 public:
     pid_t pid = -1;
@@ -186,7 +200,7 @@ Result<std::unique_ptr<ProcessHandle>> launchWorker(const std::filesystem::path&
             ::close(f);
         }
         struct rlimit rl;
-        if (memLimit != 0) {
+        if (kLimitAddressSpace && memLimit != 0) {
             rl.rlim_cur = rl.rlim_max = memLimit;
             ::setrlimit(RLIMIT_AS, &rl);
         }

@@ -112,7 +112,7 @@ LuaContext* contextOf(lua_State* L) noexcept {
 
 class LuaContext final : public IBackendContext, public IDebugInspector {
 public:
-    LuaContext(IHostBridge& host, const BackendInfo& info) : m_host(host), m_info(info) {}
+    explicit LuaContext(IHostBridge& host) : m_host(host) {}
     ~LuaContext() override {
         if (m_L != nullptr) {
             lua_close(m_L);
@@ -295,7 +295,6 @@ private:
     void exposeGlobals();
 
     IHostBridge& m_host;
-    const BackendInfo& m_info;
     lua_State* m_L = nullptr;
 
     // 메모리
@@ -2655,7 +2654,7 @@ public:
     [[nodiscard]] const BackendInfo& info() const noexcept override { return m_info; }
     [[nodiscard]] BackendCapabilities capabilities() const noexcept override { return m_caps; }
     Result<std::unique_ptr<IBackendContext>> createContext(IHostBridge& host) override {
-        auto ctx = std::make_unique<LuaContext>(host, m_info);
+        auto ctx = std::make_unique<LuaContext>(host);
         if (auto r = ctx->open(); !r) {
             return std::unexpected(r.error());
         }

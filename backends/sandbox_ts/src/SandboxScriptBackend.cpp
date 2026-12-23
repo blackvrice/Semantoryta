@@ -245,15 +245,6 @@ Result<> flattenStruct(const bc::Module& M, u32 type, const Value& v, std::vecto
     return {};
 }
 
-const api::HostFunction* hostFunctionById(std::string_view id) {
-    for (const api::HostFunction& f : api::kHostFunctions) {
-        if (f.id == id) {
-            return &f;
-        }
-    }
-    return nullptr;
-}
-
 u32 callbackCaps(std::string_view name, bool client) {
     for (const api::CallbackInfo& c : api::kCallbacks) {
         if (c.name == name && c.client == client && c.status == api::CallbackStatus::Active) {

@@ -63,7 +63,7 @@ else()
     target_compile_options(semantoryta_lua54 PRIVATE -include "${lua_cfg}")
 endif()
 target_compile_features(semantoryta_lua54 PRIVATE cxx_std_17)
-target_include_directories(semantoryta_lua54 PUBLIC "$<BUILD_INTERFACE:${lua_root}/src>")
+target_include_directories(semantoryta_lua54 SYSTEM PUBLIC "$<BUILD_INTERFACE:${lua_root}/src>")
 
 add_library(SemantorytaBackendLua src/LuaBackend.cpp)
 semantoryta_library_setup(SemantorytaBackendLua BackendLua)

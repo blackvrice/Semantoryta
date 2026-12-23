@@ -102,12 +102,16 @@ TEST_CASE("isolation: process memory limit terminates a worker that exceeds it")
     c.scriptLimits.memoryBytes = u64{1} << 30; // 스크립트 한도는 넉넉히 — 프로세스 한도가 먼저 걸리게
     c.scriptLimits.instructions = u64{1} << 40;
     c.scriptLimits.wallTimeMs = 60000;
+#if defined(__SANITIZE_ADDRESS__)
+    c.process.memoryBytes = u64{512} << 20; // ASan 런타임 자체가 64 MiB 안에서 뜨지 못할 수 있다
+#else
     c.process.memoryBytes = u64{64} << 20;
+#endif
     c.process.requestTimeoutMs = 60000;
     c.process.startupTimeoutMs = 60000; // ASan worker 는 작은 메모리 한도 아래에서 느리게 뜬다
     auto w = WorkerProcess::spawn(c);
     REQUIRE_MESSAGE(w.has_value(), w.error().describe());
-    auto r = (*w)->run("big.lua", "local t = {} for i = 1, 1e8 do t[i] = string.rep('y', 100) .. i end return #t");
+    auto r = (*w)->run("big.lua", "local t = {} for i = 1, 1e8 do t[i] = string.rep('y', 4000) .. i end return #t");
     REQUIRE_FALSE(r.has_value());
     INFO(r.error().describe());
     // 스크립트가 메모리 오류를 받거나 (할당 실패 → LUA_ERRMEM) 프로세스가 죽는다 — 어느 쪽이든 호스트는 산다

@@ -42,7 +42,7 @@ using EventFilter = std::function<bool(const Event&)>;
 struct SubscribeOptions {
     i32 priority = 0;
     ContextId owner = 0; // 구독한 컨텍스트 (호스트 = 0)
-    EventFilter filter;  // false 면 이 구독자에게 전달하지 않는다
+    EventFilter filter{}; // false 면 이 구독자에게 전달하지 않는다
 };
 
 struct EventBusLimits {

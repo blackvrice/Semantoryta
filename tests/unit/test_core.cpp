@@ -1,4 +1,6 @@
 // Core: Value · JSON · SMV1 · 권한 · 모듈 경로 · 이벤트 버스
+#include <cmath>
+
 #include <doctest/doctest.h>
 
 #include <semantoryta/event/EventBus.hpp>

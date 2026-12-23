@@ -767,7 +767,7 @@ void semantoryta_value_destroy(semantoryta_value* value) {
 }
 
 uint32_t semantoryta_value_type(const semantoryta_value* value) {
-    return value != nullptr ? static_cast<uint32_t>(value->v.type()) : SEMANTORYTA_VALUE_NULL;
+    return value != nullptr ? static_cast<uint32_t>(value->v.type()) : static_cast<uint32_t>(SEMANTORYTA_VALUE_NULL);
 }
 
 semantoryta_status semantoryta_value_as_bool(const semantoryta_value* value, int32_t* out) {

@@ -38,10 +38,10 @@ namespace semantoryta {
 struct RuntimeConfig {
     std::string name = "semantoryta";
     bool profiling = false;
-    EventBusLimits events;
-    SchedulerConfig scheduler;
+    EventBusLimits events{};
+    SchedulerConfig scheduler{};
     bool printToLog = true; // 스크립트 print → Axiontela 로그 (false 면 printHandler 만)
-    std::function<void(const Context&, std::string_view)> printHandler;
+    std::function<void(const Context&, std::string_view)> printHandler{};
 };
 
 struct RuntimeStats {

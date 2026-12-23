@@ -47,14 +47,14 @@ class Context;
 class ScriptInstance;
 
 struct TaskOptions {
-    std::string name;
+    std::string name{};
     i32 priority = 0;
     f64 delay = 0.0;   // 첫 실행까지 (초, 스케줄러 시계)
     f64 period = 0.0;  // > 0 이면 주기 실행
     f64 timeout = 0.0; // > 0 이면 시작부터 이 시간이 지나면 ExecutionTimeout 으로 끝낸다 (코루틴 · 주기 작업)
     ContextId context = 0; // 작업이 속한 컨텍스트 (컨텍스트가 사라지면 함께 취소 · 작업 수 한도)
-    std::optional<CancellationToken> token;
-    std::function<void(const Error&)> onError; // 비면 Runtime 진단으로
+    std::optional<CancellationToken> token{};
+    std::function<void(const Error&)> onError{}; // 비면 Runtime 진단으로
 };
 
 enum class TaskState : u8 { Pending, Running, Suspended, WaitingEvent, Finished, Cancelled, Failed, TimedOut };

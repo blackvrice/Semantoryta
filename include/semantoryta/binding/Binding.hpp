@@ -164,15 +164,15 @@ struct NativeModule {
 };
 
 struct FunctionOptions {
-    std::vector<std::string> params;  // 인자 이름 (없으면 arg1, arg2, …)
-    std::vector<Value> defaults;      // 끝 인자들의 기본값 (뒤에서부터 채운다)
-    std::string doc;
-    std::string permission;
+    std::vector<std::string> params{};  // 인자 이름 (없으면 arg1, arg2, …)
+    std::vector<Value> defaults{};      // 끝 인자들의 기본값 (뒤에서부터 채운다)
+    std::string doc{};
+    std::string permission{};
     bool deprecated = false;
-    std::string deprecationMessage;
+    std::string deprecationMessage{};
     ThreadAffinity thread = ThreadAffinity::Any;
-    std::string since;
-    std::vector<std::string> paramDocs;
+    std::string since{};
+    std::vector<std::string> paramDocs{};
 };
 
 // ---------------------------------------------------------------------------------------------------------------

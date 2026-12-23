@@ -25,6 +25,10 @@ add_executable(semantoryta_c_abi_test c_abi/test_c_abi.c)
 set_target_properties(semantoryta_c_abi_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
 target_link_libraries(semantoryta_c_abi_test PRIVATE SemantorytaFFI)
 target_include_directories(semantoryta_c_abi_test PRIVATE "${PROJECT_SOURCE_DIR}/include")
+if(SEMANTORYTA_ENABLE_SANITIZERS AND NOT MSVC)
+    # UBSan 의 C++ 런타임 (vptr 검사) 은 C++ 링커 드라이버만 넣는다
+    set_target_properties(semantoryta_c_abi_test PROPERTIES LINKER_LANGUAGE CXX)
+endif()
 add_test(NAME semantoryta_c_abi COMMAND semantoryta_c_abi_test)
 if(WIN32)
     # semantoryta_c.dll 을 시험 옆으로

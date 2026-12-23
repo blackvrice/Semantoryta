@@ -29,18 +29,19 @@ constexpr int kSendFlags = MSG_NOSIGNAL;
 constexpr int kSendFlags = 0;
 #endif
 
-// ASan · TSan 은 수 TB 의 섀도 주소 공간을 예약한다 → RLIMIT_AS 를 걸면 worker 가 시작도 못 한다. 계측 빌드에서만 뺀다
+// ASan · TSan 은 수 TB 의 섀도 주소 공간을 예약한다 → RLIMIT_AS 를 걸면 worker 가 시작도 못 한다. TSan 은 시작할 때
+// 임시 파일도 쓴다 (RLIMIT_FSIZE=0 이면 SIGXFSZ). 계측 빌드에서만 두 한도를 뺀다
 // (worker 는 호스트와 같은 옵션으로 빌드된다). 스크립트 메모리 한도 (백엔드) 는 그대로 걸린다.
 #if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
-constexpr bool kLimitAddressSpace = false;
+constexpr bool kInstrumented = true;
 #elif defined(__has_feature)
 #if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
-constexpr bool kLimitAddressSpace = false;
+constexpr bool kInstrumented = true;
 #else
-constexpr bool kLimitAddressSpace = true;
+constexpr bool kInstrumented = false;
 #endif
 #else
-constexpr bool kLimitAddressSpace = true;
+constexpr bool kInstrumented = false;
 #endif
 
 class PosixProcess final : public ProcessHandle {
@@ -200,7 +201,7 @@ Result<std::unique_ptr<ProcessHandle>> launchWorker(const std::filesystem::path&
             ::close(f);
         }
         struct rlimit rl;
-        if (kLimitAddressSpace && memLimit != 0) {
+        if (!kInstrumented && memLimit != 0) {
             rl.rlim_cur = rl.rlim_max = memLimit;
             ::setrlimit(RLIMIT_AS, &rl);
         }
@@ -209,7 +210,9 @@ Result<std::unique_ptr<ProcessHandle>> launchWorker(const std::filesystem::path&
             ::setrlimit(RLIMIT_CPU, &rl);
         }
         rl.rlim_cur = rl.rlim_max = 0;
-        ::setrlimit(RLIMIT_FSIZE, &rl);
+        if (!kInstrumented) {
+            ::setrlimit(RLIMIT_FSIZE, &rl);
+        }
         ::setrlimit(RLIMIT_CORE, &rl);
         rl.rlim_cur = rl.rlim_max = 32;
         ::setrlimit(RLIMIT_NOFILE, &rl);

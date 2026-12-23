@@ -722,8 +722,9 @@ constexpr bool isRawSignature() {
 
 // 인자들을 차례로 변환한다 (첫 실패에서 멈춘다)
 template <class... P, usize... I>
-Result<std::tuple<typename ArgConv<P>::Storage...>> convertArgs(CallContext& c, std::span<const Value> args,
-                                                                const FunctionInfo& info,
+Result<std::tuple<typename ArgConv<P>::Storage...>> convertArgs([[maybe_unused]] CallContext& c,
+                                                                [[maybe_unused]] std::span<const Value> args,
+                                                                [[maybe_unused]] const FunctionInfo& info,
                                                                 std::index_sequence<I...>) {
     std::optional<Error> err;
     std::tuple<std::optional<typename ArgConv<P>::Storage>...> tmp;
@@ -764,7 +765,8 @@ Result<Value> invokeWith(Invoke& inv, CallContext& c, std::span<const Value> arg
 }
 
 template <class... P, usize... I>
-bool acceptsArgs(CallContext& c, std::span<const Value> args, std::index_sequence<I...>) {
+bool acceptsArgs([[maybe_unused]] CallContext& c, [[maybe_unused]] std::span<const Value> args,
+                 std::index_sequence<I...>) {
     return ((I >= args.size() || ArgConv<P>::get(args[I], c).has_value()) && ...);
 }
 

@@ -135,10 +135,14 @@ Result<Handle> makeJob(const WorkerProcessLimits& limits) {
     ext.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_ACTIVE_PROCESS |
                                            JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
     ext.BasicLimitInformation.ActiveProcessLimit = 1; // 자식 프로세스 금지
+#if !defined(__SANITIZE_ADDRESS__)
+    // ASan 런타임은 Job 메모리 한도에서 섀도 메모리를 커밋하지 못하면 끝나지 않고 멈춘다 → 계측 빌드에서만 뺀다 (POSIX 와 같다).
+    // 스크립트 메모리 한도 (백엔드) 는 그대로 걸린다.
     if (limits.memoryBytes != 0) {
         ext.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_PROCESS_MEMORY;
         ext.ProcessMemoryLimit = static_cast<SIZE_T>(limits.memoryBytes);
     }
+#endif
     if (limits.cpuTimeMs != 0) {
         ext.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_PROCESS_TIME;
         ext.BasicLimitInformation.PerProcessUserTimeLimit.QuadPart = static_cast<LONGLONG>(limits.cpuTimeMs) * 10000;

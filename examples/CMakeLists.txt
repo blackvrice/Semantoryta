@@ -27,6 +27,10 @@ if(SEMANTORYTA_BACKEND_LUA)
 
     add_executable(example_c_abi c_abi.c)
     target_link_libraries(example_c_abi PRIVATE SemantorytaFFI)
+    if(SEMANTORYTA_ENABLE_SANITIZERS AND NOT MSVC)
+        # UBSan 의 C++ 런타임 (vptr 검사) 은 C++ 링커 드라이버만 넣는다
+        set_target_properties(example_c_abi PROPERTIES LINKER_LANGUAGE CXX)
+    endif()
     if(WIN32)
         add_custom_command(TARGET example_c_abi POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:SemantorytaFFI> $<TARGET_FILE_DIR:example_c_abi>)

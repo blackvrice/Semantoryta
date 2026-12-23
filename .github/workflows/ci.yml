@@ -21,7 +21,7 @@ jobs:
       matrix:
         include:
           - { os: windows-2022,     preset: windows-msvc,     package: true }
-          - { os: ubuntu-24.04,     preset: linux-gcc,        package: true,  cxx: g++-14 }
+          - { os: ubuntu-24.04,     preset: linux-gcc,        package: true,  cxx: g++-14, axpic: true }
           - { os: ubuntu-24.04,     preset: linux-clang,      package: false, cxx: clang++-19 }
           - { os: ubuntu-24.04-arm, preset: linux-gcc,        package: false, cxx: g++-14 }
           - { os: macos-15,         preset: macos-appleclang, package: true }
@@ -47,6 +47,17 @@ jobs:
             git clone --depth 1 --branch v0.1.0 https://github.com/blackvrice/Axiontela.git ../Axiontela
             extra="$extra -DSEMANTORYTA_AXIONTELA_MODE=SOURCE"
           fi
+          # 릴리스된 Linux Axiontela 0.1.0 패키지는 PIC 가 아니라 공유 라이브러리 (semantoryta_c) 에 넣을 수 없다 — 같은 태그를 PIC 로 빌드한다
+          if [ "${{ matrix.axpic }}" = "true" ]; then
+            git clone --depth 1 --branch v0.1.0 https://github.com/blackvrice/Axiontela.git ../Axiontela
+            cmake -S ../Axiontela --preset linux-gcc -B ../axbuild -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+              -DAXIONTELA_BUILD_TESTS=OFF -DAXIONTELA_BUILD_EXAMPLES=OFF
+            for c in Debug Release; do
+              cmake --build ../axbuild --config $c
+              cmake --install ../axbuild --config $c --prefix "$PWD/../axinstall"
+            done
+            extra="$extra -DSEMANTORYTA_AXIONTELA_MODE=SYSTEM -DCMAKE_PREFIX_PATH=$PWD/../axinstall"
+          fi
           cmake --preset ${{ matrix.preset }} -DSEMANTORYTA_GIT_COMMIT=${{ github.sha }} -DSEMANTORYTA_BACKEND_NOVA=ON $extra
       - name: Build Debug
         run: cmake --build --preset ${{ matrix.preset }}-debug
@@ -69,7 +80,9 @@ jobs:
         shell: bash
         run: |
           pkg=$(ls -d out/packages/stage/Semantoryta-*/ | grep -v symbols | head -1)
-          cmake -S tests/consumer -B build/consumer -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/$pkg"
+          cxx=""
+          if [ -n "${{ matrix.cxx }}" ]; then cxx="-DCMAKE_CXX_COMPILER=${{ matrix.cxx }}"; fi
+          cmake -S tests/consumer -B build/consumer -G Ninja $cxx -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/$pkg"
           cmake --build build/consumer
           cp "$pkg"/bin/*semantoryta_c* build/consumer/ 2>/dev/null || true
           cp "$pkg"/lib/libsemantoryta_c* build/consumer/ 2>/dev/null || true

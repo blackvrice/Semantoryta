@@ -2,11 +2,19 @@
   "format": 1,
   "sdks": {
     "Axiontela": {
-      "version": "0.3.0",
+      "version": "0.3.1",
       "packages": {
         "windows-x64-msvc": {
-          "url": "https://github.com/blackvrice/Axiontela/releases/download/v0.3.0/Axiontela-0.3.0-windows-x64-msvc.zip",
-          "sha256": "14a4b57f2322240a0677d0de04abea1a0afcc6e8870eaf031fd243930498ffe6"
+          "url": "https://github.com/blackvrice/Axiontela/releases/download/v0.3.1/Axiontela-0.3.1-windows-x64-msvc.zip",
+          "sha256": "30ab723aa61b83de74adf8b9e9e353c7a5db2f197f769905c83ea1f9e6c9e0fd"
+        },
+        "linux-x64-gnu": {
+          "url": "https://github.com/blackvrice/Axiontela/releases/download/v0.3.1/Axiontela-0.3.1-linux-x64-gnu.tar.gz",
+          "sha256": "37f054ddf03bfa2be86f59dc7dea557ca8741ce6b7d776e3389df7112009437e"
+        },
+        "macos-arm64-appleclang": {
+          "url": "https://github.com/blackvrice/Axiontela/releases/download/v0.3.1/Axiontela-0.3.1-macos-arm64-appleclang.tar.gz",
+          "sha256": "b457ad8fc50ee8789ba5f9252fe6b57d519c24b1219c9a0ba6c656d1657b3131"
         }
       }
     }

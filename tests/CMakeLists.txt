@@ -1,5 +1,5 @@
 # Semantoryta 시험 — doctest 단위 · 통합 시험 + 순수 C 로 된 C ABI 시험
-set(_unit_sources main.cpp unit/test_core.cpp unit/test_tooling.cpp unit/test_isolation.cpp)
+set(_unit_sources main.cpp unit/test_core.cpp unit/test_tooling.cpp unit/test_isolation.cpp unit/test_v04_features.cpp)
 if(SEMANTORYTA_BACKEND_LUA)
     list(APPEND _unit_sources unit/test_lua_runtime.cpp unit/test_v03_features.cpp)
 endif()
